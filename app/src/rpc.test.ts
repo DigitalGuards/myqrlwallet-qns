@@ -193,7 +193,9 @@ describe("HTTP 429 handling", () => {
   it("cancels the body of a refused answer before waiting", async () => {
     vi.useFakeTimers();
     const refused = limited({ "Retry-After": "1" });
-    const cancel = vi.spyOn(refused.body as ReadableStream, "cancel");
+    const stream = refused.body;
+    if (!stream) throw new Error("The refused answer has no body");
+    const cancel = vi.spyOn(stream, "cancel");
     const fetch = vi.fn().mockResolvedValueOnce(refused).mockResolvedValueOnce(ok());
     vi.stubGlobal("fetch", fetch);
     const result = httpProvider("https://example.test").request({ method: "qrl_chainId" });

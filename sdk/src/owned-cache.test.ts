@@ -218,7 +218,9 @@ describe("incremental owned-name scan", () => {
     const before = cache.state;
     chain.head += 5n;
     const abort = new AbortController();
-    chain.onFinalized = () => abort.abort();
+    chain.onFinalized = () => {
+      abort.abort();
+    };
     await expect(list(chain, cache, abort.signal)).rejects.toThrow();
     expect(cache.state).toBe(before);
   });
