@@ -47,7 +47,7 @@ function connectedRelay(chain: MockChain, authorized: string = ACCOUNT) {
     const result = await chain.request({ method, ...(params !== undefined ? { params } : {}) });
     manager.emit("jsonrpc_response", { jsonrpc: "2.0", id, result });
   });
-  return { wallet, requests };
+  return { wallet, requests, manager };
 }
 
 describe("Connect 5.2.1 transaction validation", () => {
@@ -248,27 +248,56 @@ describe("a wallet that authorizes the mixed-case account", () => {
     }
   });
 
-  it("stops before the approval update when it only has the lower-case form", async () => {
+  it("sends the wallet's own form when the caller only has the lower-case one", async () => {
     const chain = new MockChain();
     const { wallet, requests } = connectedRelay(chain, MIXED);
-    const updates: TransactionUpdate[] = [];
     try {
-      await expect(
-        registerName("alice", {
-          config,
-          provider: chain,
-          wallet,
-          account: MIXED_CANONICAL,
-          transport: "relay",
-          primary: false,
-          onUpdate: (update) => updates.push(update),
-        }),
-      ).rejects.toThrow("different form");
-      // Nothing was sent and no approval was announced, so no pending claim can be saved.
-      expect(requests.filter((request) => request.method === "qrl_sendTransaction")).toHaveLength(
-        0,
-      );
-      expect(updates.some((update) => update.status === "approval")).toBe(false);
+      await registerName("alice", {
+        config,
+        provider: chain,
+        wallet,
+        account: MIXED_CANONICAL,
+        transport: "relay",
+        primary: false,
+        onUpdate: () => {
+          // The submitted requests are checked below.
+        },
+      });
+      const writes = requests.filter((request) => request.method === "qrl_sendTransaction");
+      expect(writes).toHaveLength(4);
+      for (const request of writes) expect(request.params).toMatchObject([{ from: MIXED }]);
+    } finally {
+      await wallet.disconnect();
+    }
+  });
+
+  it("continues a claim when the wallet reports the same account in another case mid-claim", async () => {
+    const chain = new MockChain();
+    const { wallet, requests, manager } = connectedRelay(chain, MIXED);
+    let flipped = false;
+    chain.afterReceipt = () => {
+      if (!flipped) vi.spyOn(manager, "getAccounts").mockReturnValue([MIXED_CANONICAL]);
+      flipped = true;
+    };
+    try {
+      await registerName("alice", {
+        config,
+        provider: chain,
+        wallet,
+        account: MIXED,
+        transport: "relay",
+        primary: false,
+        onUpdate: () => {
+          // The submitted requests are checked below.
+        },
+      });
+      const writes = requests.filter((request) => request.method === "qrl_sendTransaction");
+      expect(writes.map((request) => request.params)).toMatchObject([
+        [{ from: MIXED }],
+        [{ from: MIXED_CANONICAL }],
+        [{ from: MIXED_CANONICAL }],
+        [{ from: MIXED_CANONICAL }],
+      ]);
     } finally {
       await wallet.disconnect();
     }

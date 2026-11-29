@@ -109,23 +109,6 @@ export interface WalletState {
   lateTransaction: { id: string | number; hash: string | null; rejected: boolean } | null;
 }
 
-/** How long a pairing may take to prepare before it counts as stalled. */
-const PAIRING_PREPARE_MS = 20_000;
-
-function withinPairingTime<T>(work: Promise<T>): Promise<T> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  return Promise.race([
-    work,
-    new Promise<never>((_, reject) => {
-      timer = setTimeout(() => {
-        reject(new Error("The connection did not start in time."));
-      }, PAIRING_PREPARE_MS);
-    }),
-  ]).finally(() => {
-    clearTimeout(timer);
-  });
-}
-
 const extensionProviders = new WeakMap<object, WalletProvider>();
 const revocationTimeoutMs = 10_000;
 const revocationTimeoutMessage =
@@ -223,8 +206,6 @@ export class WalletController {
   private revocations = new WeakMap<WalletProvider, Set<Promise<void>>>();
   private extensionChainId: string | null = null;
   private relaySubscriptions: (() => void)[] = [];
-  /** True from page load with a stored paired session until the relay accepts it. */
-  private restoring = false;
   private generation = 0;
   private expectedLateResponse: string | number | undefined;
   private authorizing: Promise<void> | null = null;
@@ -279,7 +260,6 @@ export class WalletController {
     // The page no longer waits for anything in the wallet: a request that is
     // still open there was abandoned, and the hint goes with it.
     approvals.reset();
-    this.restoring = false;
     this.generation++;
     this.expectedLateResponse = undefined;
     this.mode = null;
@@ -317,7 +297,6 @@ export class WalletController {
       if (relay.hasStoredSession()) {
         this.update({ status: "Reconnecting" });
         if (relay.isConnected()) this.authorizeRelay();
-        else this.restoring = true;
       } else {
         this.remember(null);
         this.clear();
@@ -362,7 +341,6 @@ export class WalletController {
         }
       }),
       relay.listen("connect", () => {
-        this.restoring = false;
         if (this.mode === "relay" && !this.state.busy) this.authorizeRelay();
       }),
       relay.listen("accountsChanged", (accounts) => {
@@ -376,13 +354,6 @@ export class WalletController {
         if (this.mode === "relay" && typeof status === "string") this.update({ status });
       }),
       relay.listen("disconnect", () => {
-        // The relay SDK reports a rejoin the relay refused only as this event, before any
-        // connect. A session that never came back is dropped so Connect wallet starts afresh.
-        if (this.restoring && this.mode === "relay") {
-          this.restoring = false;
-          void this.dropUnrestorableSession();
-          return;
-        }
         if (this.mode !== "relay" || this.state.busy) return;
         if (relay.hasStoredSession()) {
           this.update({ status: "Wallet away. Reopen it to continue." });
@@ -644,20 +615,15 @@ export class WalletController {
       }
     }
   }
-  /**
-   * Starts a pairing. A stored session the relay no longer accepts must not block it: when the
-   * attempt fails or stalls, the relay and its stored session are discarded and the attempt runs
-   * once more on a fresh relay, so one click on "Connect wallet" always leads somewhere.
-   */
   async pair(fresh = false): Promise<void> {
     if (this.state.busy && this.mode !== "extension") return;
     this.clear();
     this.mode = "relay";
     const generation = this.generation;
     this.update({ busy: true, error: null, status: "Preparing connection" });
-    // Extension selection may still be retiring this relay's previous channel. A failure there is
-    // reported as it is and keeps its retry path.
     try {
+      const relay = this.getRelay();
+      // Extension selection may still be retiring this relay's previous channel.
       const retirement = this.relayRetirement;
       if (retirement) {
         try {
@@ -667,66 +633,16 @@ export class WalletController {
         }
         if (generation !== this.generation) return;
       }
+      const uri = fresh ? await relay.newConnection() : await relay.getConnectionURI();
+      if (generation !== this.generation) return;
+      this.remember("relay");
+      this.update({ uri, status: "Waiting for wallet", busy: false });
+      if (relay.isConnected()) this.authorizeRelay();
     } catch (error) {
       if (generation === this.generation) {
         this.update({ error: errorMessage(error), busy: false });
         await this.disconnect();
       }
-      return;
-    }
-    for (let attempt = 0; attempt < 2; attempt++) {
-      try {
-        const relay = this.getRelay();
-        const uri = await withinPairingTime(
-          fresh || attempt > 0 ? relay.newConnection() : relay.getConnectionURI(),
-        );
-        if (generation !== this.generation) return;
-        this.remember("relay");
-        this.update({ uri, status: "Waiting for wallet", busy: false });
-        if (relay.isConnected()) this.authorizeRelay();
-        return;
-      } catch (error) {
-        if (generation !== this.generation) return;
-        await this.discardRelay();
-        if (generation !== this.generation) return;
-        if (attempt > 0) {
-          this.remember(null);
-          this.clear();
-          this.update({ error: errorMessage(error) });
-          return;
-        }
-        this.update({ status: "Preparing connection" });
-      }
-    }
-  }
-  /** A stored session that did not come back is retired and the page returns to disconnected. */
-  private async dropUnrestorableSession(): Promise<void> {
-    const generation = this.generation;
-    await this.discardRelay(false);
-    if (generation !== this.generation || this.mode !== "relay") return;
-    this.remember(null);
-    this.clear();
-  }
-  /** Drops the relay object and its stored session, whatever state either is in. */
-  private async discardRelay(removeStorage = true): Promise<void> {
-    const relay = this.relay;
-    for (const remove of this.relaySubscriptions) remove();
-    this.relaySubscriptions = [];
-    this.relay = null;
-    this.relayRetirement = null;
-    if (relay) {
-      try {
-        await withinPairingTime(relay.disconnect());
-      } catch {
-        // A relay that cannot retire its channel is dropped all the same.
-      }
-    }
-    if (!removeStorage) return;
-    try {
-      localStorage.removeItem(`${this.storageKey}:session`);
-      localStorage.removeItem(`${this.storageKey}:session:inflight`);
-    } catch {
-      // Pairing also works without persistent storage.
     }
   }
   async reconnect(): Promise<void> {

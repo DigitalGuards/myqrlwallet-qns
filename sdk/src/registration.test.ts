@@ -231,21 +231,40 @@ describe("claim flow", () => {
       for (const tx of provider.sent) expect(tx.from).toBe(mixed);
     },
   );
-  it("stops a relay request before the approval update when only the canonical form is known", async () => {
+  it("sends the wallet's own form when the caller only has the canonical one", async () => {
+    const { options, provider } = setup();
+    const mixed = `Q${"aB".repeat(64)}`;
+    provider.accounts = [mixed];
+    await registerName("alice", { ...options, account: `Q${"ab".repeat(64)}`, transport: "relay" });
+    expect(provider.sent).toHaveLength(4);
+    for (const tx of provider.sent) expect(tx.from).toBe(mixed);
+  });
+  it("still refuses a wallet account that differs in more than letter case", async () => {
     const { options, provider, updates } = setup();
     provider.accounts = [`Q${"aB".repeat(64)}`];
     await expect(
       registerName("alice", { ...options, account: ACCOUNT, transport: "relay" }),
     ).rejects.toThrow("Wallet account changed");
-    const mixed = `Q${"aB".repeat(64)}`;
-    const canonical = `Q${"ab".repeat(64)}`;
-    await expect(
-      registerName("alice", { ...options, account: canonical, transport: "relay" }),
-    ).rejects.toThrow("different form");
     expect(provider.sent).toHaveLength(0);
     expect(updates.some((update) => update.status === "approval")).toBe(false);
-    expect(mixed).not.toBe(canonical);
   });
+  it.each(["extension", "relay"] as const)(
+    "continues a claim when the %s wallet reports the account in another letter case mid-claim",
+    async (transport) => {
+      const { options, provider } = setup();
+      const first = `Q${"aB".repeat(64)}`;
+      const second = `Q${"Ab".repeat(64)}`;
+      provider.accounts = [first];
+      let flipped = false;
+      provider.afterReceipt = () => {
+        if (!flipped) provider.accounts = [second];
+        flipped = true;
+      };
+      await registerName("alice", { ...options, account: first, transport });
+      expect(provider.sent).toHaveLength(4);
+      expect(provider.sent.map((tx) => tx.from)).toEqual([first, second, second, second]);
+    },
+  );
   it("stops after rejection, then resumes the owner's remaining setup", async () => {
     const { options, provider, updates } = setup();
     provider.rejectSend = 2;

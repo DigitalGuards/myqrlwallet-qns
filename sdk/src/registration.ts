@@ -511,14 +511,12 @@ export async function waitForReceipt(
   throw new PendingTransactionError(hash);
 }
 
-/** The account as the caller got it from the wallet when it is a Q-address; otherwise canonical. */
-function walletAccount(account: string, canonical: string): string {
-  return /^Q[0-9a-fA-F]{128}$/.test(account) && canonicalAddress(account) === canonical
-    ? account
-    : canonical;
-}
-
-async function assertSigner(options: RegistrationOptions): Promise<void> {
+/**
+ * Checks the wallet's account against the expected one and returns the string the wallet reported,
+ * which a request's `from` must carry unchanged (the relay SDK compares it exactly). The wallet
+ * may report the same account in another letter case between steps, so each step asks again.
+ */
+async function assertSigner(options: RegistrationOptions): Promise<string> {
   options.signal?.throwIfAborted();
   await assertNetwork(options.provider, options.config);
   await assertNetwork(options.wallet, options.config);
@@ -530,18 +528,11 @@ async function assertSigner(options: RegistrationOptions): Promise<void> {
   ) {
     throw new Error("Wallet account changed. Reconnect and check the name before continuing.");
   }
-  // The relay SDK refuses a request whose `from` differs from the authorized account by even one
-  // letter's case, before anything reaches the wallet. Finding that here, before the approval
-  // update, keeps a request that was never sent from leaving a pending claim behind.
-  if (
-    options.transport === "relay" &&
-    accounts[0] !== walletAccount(options.account, canonicalAddress(options.account))
-  ) {
-    throw new Error(
-      "The wallet reports this account in a different form. Disconnect and connect the wallet again.",
-    );
-  }
   options.signal?.throwIfAborted();
+  const reported: unknown = accounts[0];
+  return typeof reported === "string" && /^Q[0-9a-fA-F]{128}$/.test(reported)
+    ? reported
+    : canonicalAddress(options.account);
 }
 
 async function send(
@@ -561,12 +552,13 @@ async function send(
     );
     const gas = (estimate * 120n + 99n) / 100n;
     if (gas <= 0n || gas > BigInt(Number.MAX_SAFE_INTEGER)) throw new Error("Invalid gas estimate");
-    await assertSigner(options);
+    const reported = await assertSigner(options);
     options.onUpdate({ step, status: "approval" });
     requested = true;
-    // The wallet checks `from` against the account exactly as it reported it (QIP-55 mixed case),
-    // so the request carries that string. Reads, storage keys and comparisons use the canonical form.
-    const wire = { ...tx, from: walletAccount(options.account, tx.from) };
+    // The wallet checks `from` against the account exactly as it reported it (QIP-55 mixed case), so
+    // the request carries the string this step's own account check returned. Reads, storage keys
+    // and comparisons use the canonical form.
+    const wire = { ...tx, from: reported };
     const result = await options.wallet.request({
       method: "qrl_sendTransaction",
       params: [
