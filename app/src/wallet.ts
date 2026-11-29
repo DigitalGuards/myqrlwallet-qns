@@ -223,6 +223,8 @@ export class WalletController {
   private revocations = new WeakMap<WalletProvider, Set<Promise<void>>>();
   private extensionChainId: string | null = null;
   private relaySubscriptions: (() => void)[] = [];
+  /** True from page load with a stored paired session until the relay accepts it. */
+  private restoring = false;
   private generation = 0;
   private expectedLateResponse: string | number | undefined;
   private authorizing: Promise<void> | null = null;
@@ -277,6 +279,7 @@ export class WalletController {
     // The page no longer waits for anything in the wallet: a request that is
     // still open there was abandoned, and the hint goes with it.
     approvals.reset();
+    this.restoring = false;
     this.generation++;
     this.expectedLateResponse = undefined;
     this.mode = null;
@@ -314,6 +317,7 @@ export class WalletController {
       if (relay.hasStoredSession()) {
         this.update({ status: "Reconnecting" });
         if (relay.isConnected()) this.authorizeRelay();
+        else this.restoring = true;
       } else {
         this.remember(null);
         this.clear();
@@ -358,6 +362,7 @@ export class WalletController {
         }
       }),
       relay.listen("connect", () => {
+        this.restoring = false;
         if (this.mode === "relay" && !this.state.busy) this.authorizeRelay();
       }),
       relay.listen("accountsChanged", (accounts) => {
@@ -371,6 +376,13 @@ export class WalletController {
         if (this.mode === "relay" && typeof status === "string") this.update({ status });
       }),
       relay.listen("disconnect", () => {
+        // The relay SDK reports a rejoin the relay refused only as this event, before any
+        // connect. A session that never came back is dropped so Connect wallet starts afresh.
+        if (this.restoring && this.mode === "relay") {
+          this.restoring = false;
+          void this.dropUnrestorableSession();
+          return;
+        }
         if (this.mode !== "relay" || this.state.busy) return;
         if (relay.hasStoredSession()) {
           this.update({ status: "Wallet away. Reopen it to continue." });
@@ -687,8 +699,16 @@ export class WalletController {
       }
     }
   }
+  /** A stored session that did not come back is retired and the page returns to disconnected. */
+  private async dropUnrestorableSession(): Promise<void> {
+    const generation = this.generation;
+    await this.discardRelay(false);
+    if (generation !== this.generation || this.mode !== "relay") return;
+    this.remember(null);
+    this.clear();
+  }
   /** Drops the relay object and its stored session, whatever state either is in. */
-  private async discardRelay(): Promise<void> {
+  private async discardRelay(removeStorage = true): Promise<void> {
     const relay = this.relay;
     for (const remove of this.relaySubscriptions) remove();
     this.relaySubscriptions = [];
@@ -701,6 +721,7 @@ export class WalletController {
         // A relay that cannot retire its channel is dropped all the same.
       }
     }
+    if (!removeStorage) return;
     try {
       localStorage.removeItem(`${this.storageKey}:session`);
       localStorage.removeItem(`${this.storageKey}:session:inflight`);

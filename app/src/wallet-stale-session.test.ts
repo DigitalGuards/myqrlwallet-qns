@@ -117,3 +117,62 @@ it("keeps a stored session that restores, and pairs on the same relay", async ()
   expect(controller.getSnapshot().uri).toBe(relay.uri);
   expect(localStorage.getItem(sessionKey)).toBe("kept");
 });
+
+const choiceKey = sessionKey.slice(0, -":session".length);
+
+it("returns to a plain disconnected state when the relay refuses the rejoin of a stored session", async () => {
+  localStorage.setItem(choiceKey, "relay");
+  const stale = new TestWallet();
+  stale.stored = true;
+  const fresh = new TestWallet();
+  const { controller, made } = controllerWith([stale, fresh]);
+  const stop = controller.start();
+  expect(controller.getSnapshot().status).toBe("Reconnecting");
+  // The SDK reports the refusal as a disconnect before any connect.
+  stale.stored = true;
+  stale.emit("disconnect");
+  await vi.waitFor(() => {
+    expect(controller.getSnapshot().status).toBe("Disconnected");
+  });
+  expect(controller.getSnapshot()).toMatchObject({ account: null, transport: null, busy: false });
+  expect(stale.disconnected).toBe(1);
+  expect(localStorage.getItem(choiceKey)).toBeNull();
+  // One click on Connect wallet works.
+  await controller.pair();
+  expect(made).toEqual([stale, fresh]);
+  expect(controller.getSnapshot()).toMatchObject({ uri: fresh.uri, status: "Waiting for wallet" });
+  stop();
+});
+
+it("still returns to disconnected when the refused session cannot be retired", async () => {
+  localStorage.setItem(choiceKey, "relay");
+  const stale = new RefusedRelay();
+  stale.stored = true;
+  const fresh = new TestWallet();
+  const { controller } = controllerWith([stale, fresh]);
+  const stop = controller.start();
+  stale.emit("disconnect");
+  await vi.waitFor(() => {
+    expect(controller.getSnapshot().status).toBe("Disconnected");
+  });
+  expect(stale.retired).toBe(1);
+  expect(controller.getSnapshot().error).toBeNull();
+  await controller.pair();
+  expect(controller.getSnapshot()).toMatchObject({ uri: fresh.uri, error: null });
+  stop();
+});
+
+it("keeps the wallet-away state for a session that was accepted first", async () => {
+  localStorage.setItem(choiceKey, "relay");
+  const relay = new TestWallet();
+  relay.stored = true;
+  const { controller } = controllerWith([relay]);
+  const stop = controller.start();
+  relay.connected = true;
+  relay.emit("connect");
+  await Promise.resolve();
+  relay.emit("disconnect");
+  expect(controller.getSnapshot().status).toContain("Wallet away");
+  expect(relay.disconnected).toBe(0);
+  stop();
+});
