@@ -42,6 +42,11 @@ import {
 } from "./storage";
 import type { WalletController } from "./wallet";
 import { ApprovalHint } from "./ApprovalHint";
+import { buildSite } from "./buildSite";
+import { explorerTxUrl } from "./explorer";
+import { About, HowItWorks, SiteFooter, WhereItWorks } from "./SiteSections";
+import { figureLabel, HeroFigure } from "./Hero";
+import type { SiteIdentity } from "./site";
 import { useNameState, type NameResult } from "./useNameState";
 import {
   ClaimProgress,
@@ -133,9 +138,11 @@ function Message({ children, error = false }: { children: ReactNode; error?: boo
 function WalletPicker({
   controller,
   onClose,
+  prompt,
 }: {
   controller: WalletController;
   onClose: () => void;
+  prompt: string;
 }) {
   const state = useSyncExternalStore(controller.subscribe, controller.getSnapshot);
   const dialog = useRef<HTMLDialogElement>(null);
@@ -151,7 +158,7 @@ function WalletPicker({
       aria-labelledby="wallet-title"
     >
       <h2 id="wallet-title">Connect your wallet</h2>
-      <p>Choose how to use MyQRLWallet.</p>
+      <p>{prompt}</p>
       <div className="wallet-options">
         {state.choices.map((choice) => (
           <button
@@ -189,10 +196,13 @@ export function App({
   config,
   provider,
   controller,
+  site = buildSite,
 }: {
   config: NetworkConfig;
   provider: RpcProvider;
   controller: WalletController;
+  /** Identity of the site this bundle serves. Defaults to the build's own. */
+  site?: SiteIdentity;
 }) {
   const wallet = useSyncExternalStore(controller.subscribe, controller.getSnapshot);
   const activeContext = useRef({ config, provider, controller });
@@ -784,6 +794,7 @@ export function App({
             ]
           : [],
     running: claiming,
+    explorerTxBase: site.explorerTxBase,
     connected: wallet.account !== null,
     searching,
     searchError,
@@ -793,7 +804,7 @@ export function App({
   const approvalDetails = showApprovals && (
     <>
       <dl>
-        <Row label="Registration price">Free</Row>
+        <Row label={site.registrationRow.label}>{site.registrationRow.value}</Row>
         {approvalPlan && (
           <>
             <Row label="Network fee">Each approval costs a small fee in Quanta.</Row>
@@ -826,6 +837,82 @@ export function App({
     </>
   );
 
+  const connectionBody = (
+    <>
+      <dl>
+        <Row label="Network">
+          {site.networkLabels[config.network] ??
+            (config.network === "qrl2-kurtosis-local" ? "Local QRL devnet" : config.network)}
+          {site.operator && (
+            <>
+              <br />
+              <span className="muted">{site.operator}</span>
+            </>
+          )}
+        </Row>
+        <Row label="Chain ID">{config.chainId}</Row>
+        <Row label="QNS">
+          {!deployed ? "Deployment pending" : network.ready ? "Ready" : "Checking deployment"}
+        </Row>
+        <Row label="Wallet">{wallet.account ? "Connected" : wallet.status}</Row>
+        {wallet.account && (
+          <Row label="Account" mono>
+            {wallet.account}
+          </Row>
+        )}
+      </dl>
+      {wallet.transport === "extension" && !wallet.account && !wallet.busy && (
+        <button
+          className="text-button"
+          onClick={() => {
+            void controller.connectExtension();
+          }}
+        >
+          Connect again
+        </button>
+      )}
+      {wallet.error && <Message error>{wallet.error}</Message>}
+      {walletError && (
+        <>
+          <Message error>{walletError}</Message>
+          <button
+            className="text-button"
+            onClick={() => {
+              void controller.reconnect();
+            }}
+          >
+            Reconnect wallet
+          </button>
+        </>
+      )}
+    </>
+  );
+  const connection = (
+    <section className="context-panel">
+      <h2>Your connection</h2>
+      {connectionBody}
+    </section>
+  );
+
+  const shownLabel = figureLabel(input);
+  const nameInput = (
+    <input
+      id="name"
+      autoComplete="off"
+      spellCheck={false}
+      placeholder={site.dedicated ? "alice" : "alice.qrl"}
+      value={input}
+      disabled={claiming}
+      onChange={(event) => {
+        // The dedicated site shows a fixed .qrl suffix next to the field.
+        setInput(site.dedicated ? event.target.value.replace(/\.qrl$/i, "") : event.target.value);
+        void refreshName(null);
+        setFlow(null);
+        setUpdateState(null);
+      }}
+    />
+  );
+
   return (
     <>
       <a className="skip-link" href="#main">
@@ -833,14 +920,16 @@ export function App({
       </a>
       <ApprovalHint />
       <header className="site-header">
-        <a href="https://myqrlwallet.com/" className="wordmark" aria-label="MyQRLWallet home">
-          <img src="https://myqrlwallet.com/img/mark.svg" alt="" width="26" height="26" />
-          MyQRLWallet<span>Names</span>
+        <a href={site.brand.href} className="wordmark" aria-label={site.brand.label}>
+          {site.brand.mark && <img src={site.brand.mark} alt="" width="26" height="26" />}
+          {site.brand.name}
+          <span>{site.brand.suffix}</span>
         </a>
         <nav aria-label="Main navigation">
           <a href="#register">Register</a>
           <a href="#names">My names</a>
           <a href="#lookup">Look up</a>
+          {site.dedicated && <a href="#about">About</a>}
         </nav>
         <button
           className="secondary"
@@ -860,17 +949,25 @@ export function App({
               : "Connect wallet"}
         </button>
       </header>
-      <main id="main" className="page">
+      <main id="main" className={site.dedicated ? "page hero" : "page"}>
         <div className="intro">
           <p className="eyebrow">QRL NAME SERVICE</p>
           <h1>
             Your name on <span>QRL</span>
           </h1>
-          <p className="intro-copy">
-            One readable name for your QRL address.
-            <br className="hidden sm:block" /> Find yours and make it your own.
-          </p>
+          {site.dedicated ? (
+            <>
+              <p className="intro-copy">Search for a .qrl name and claim it from your wallet.</p>
+              {site.heroLine && <p className="hero-line">{site.heroLine}</p>}
+            </>
+          ) : (
+            <p className="intro-copy">
+              One readable name for your QRL address.
+              <br className="hidden sm:block" /> Find yours and make it your own.
+            </p>
+          )}
         </div>
+        {site.dedicated && <HeroFigure label={shownLabel} />}
         <div className="workspace">
           <div className="main-column">
             <section
@@ -880,13 +977,13 @@ export function App({
               aria-labelledby="register-title"
             >
               <div className="section-heading">
-                <p className="eyebrow">01 / REGISTER</p>
+                <p className="eyebrow">{site.dedicated ? "REGISTER" : "01 / REGISTER"}</p>
                 <h2 id="register-title">Find your .qrl name</h2>
                 <p>Use letters, numbers and hyphens.</p>
               </div>
-              {deployed && (Boolean(showProgress) || !search || !wallet.account) && (
-                <ClaimSummary {...progress} />
-              )}
+              {deployed &&
+                (Boolean(showProgress) || !search || !wallet.account) &&
+                !(site.dedicated && !search && !showProgress) && <ClaimSummary {...progress} />}
               {!deployed && (
                 <Message>
                   QNS deployment is pending on this network. Search and registration will open when
@@ -917,20 +1014,16 @@ export function App({
               >
                 <label htmlFor="name">Name</label>
                 <div className="search-controls">
-                  <input
-                    id="name"
-                    autoComplete="off"
-                    spellCheck={false}
-                    placeholder="alice.qrl"
-                    value={input}
-                    disabled={claiming}
-                    onChange={(event) => {
-                      setInput(event.target.value);
-                      void refreshName(null);
-                      setFlow(null);
-                      setUpdateState(null);
-                    }}
-                  />
+                  {site.dedicated ? (
+                    <div className="name-field">
+                      {nameInput}
+                      <span className="name-suffix" aria-hidden="true">
+                        .qrl
+                      </span>
+                    </div>
+                  ) : (
+                    nameInput
+                  )}
                   <button disabled={!network.ready || searching || claiming || !input}>
                     {searching ? "Searching..." : "Search"}
                   </button>
@@ -1006,7 +1099,7 @@ export function App({
                   </Message>
                   {pending.update.hash && (
                     <a
-                      href={`https://zondscan.com/tx/${pending.update.hash}`}
+                      href={explorerTxUrl(site.explorerTxBase, pending.update.hash)}
                       target="_blank"
                       rel="noreferrer"
                     >
@@ -1015,7 +1108,7 @@ export function App({
                   )}
                   {pending.trackedHash && (
                     <a
-                      href={`https://zondscan.com/tx/${pending.trackedHash}`}
+                      href={explorerTxUrl(site.explorerTxBase, pending.trackedHash)}
                       target="_blank"
                       rel="noreferrer"
                     >
@@ -1083,9 +1176,12 @@ export function App({
                 </div>
               )}
             </section>
+            {site.dedicated && !search && !searching && !searchError && !showProgress && (
+              <HowItWorks />
+            )}
             <section id="names" className="panel" aria-labelledby="names-title">
               <div className="section-heading">
-                <p className="eyebrow">02 / YOUR NAMES</p>
+                <p className="eyebrow">{site.dedicated ? "YOUR NAMES" : "02 / YOUR NAMES"}</p>
                 <h2 id="names-title">My names</h2>
               </div>
               {config.deploymentBlock === undefined && (
@@ -1183,7 +1279,7 @@ export function App({
             </section>
             <section id="lookup" className="panel" aria-labelledby="lookup-title">
               <div className="section-heading">
-                <p className="eyebrow">03 / LOOK UP</p>
+                <p className="eyebrow">{site.dedicated ? "LOOK UP" : "03 / LOOK UP"}</p>
                 <h2 id="lookup-title">Find an address or name</h2>
                 <p>Primary names are checked against their address record.</p>
               </div>
@@ -1223,101 +1319,63 @@ export function App({
                 </dl>
               )}
             </section>
+            {site.dedicated && <WhereItWorks name={`${shownLabel}.qrl`} />}
+            {site.dedicated && <About site={site} network={connectionBody} />}
           </div>
           <aside className="side-column">
-            <section className="context-panel">
-              <h2>Your connection</h2>
-              <dl>
-                <Row label="Network">
-                  {config.network === "testnet-v3-private"
-                    ? "MyQRLWallet Testnet v3"
-                    : config.network === "qrl2-kurtosis-local"
-                      ? "Local QRL devnet"
-                      : config.network}
-                </Row>
-                <Row label="Chain ID">{config.chainId}</Row>
-                <Row label="QNS">
-                  {!deployed
-                    ? "Deployment pending"
-                    : network.ready
-                      ? "Ready"
-                      : "Checking deployment"}
-                </Row>
-                <Row label="Wallet">{wallet.account ? "Connected" : wallet.status}</Row>
-                {wallet.account && (
-                  <Row label="Account" mono>
-                    {wallet.account}
-                  </Row>
-                )}
-              </dl>
-              {wallet.transport === "extension" && !wallet.account && !wallet.busy && (
-                <button
-                  className="text-button"
-                  onClick={() => {
-                    void controller.connectExtension();
-                  }}
-                >
-                  Connect again
-                </button>
-              )}
-              {wallet.error && <Message error>{wallet.error}</Message>}
-              {walletError && (
-                <>
-                  <Message error>{walletError}</Message>
-                  <button
-                    className="text-button"
-                    onClick={() => {
-                      void controller.reconnect();
-                    }}
-                  >
-                    Reconnect wallet
-                  </button>
-                </>
-              )}
-            </section>
-            <section className="context-panel guide">
-              <h2>Claim it. Use it.</h2>
-              <ol>
-                <li>
-                  <span>1</span>
-                  <div>
-                    <h3>Choose a name</h3>
-                    <p>Names are claimed on a first-come basis.</p>
-                  </div>
-                </li>
-                <li>
-                  <span>2</span>
-                  <div>
-                    <h3>Approve the steps</h3>
-                    <p>Claim your name, select its resolver and save your records.</p>
-                  </div>
-                </li>
-                <li>
-                  <span>3</span>
-                  <div>
-                    <h3>Share your .qrl</h3>
-                    <p>Your name is ready after every step confirms.</p>
-                  </div>
-                </li>
-              </ol>
-              <p className="alpha-note">
-                Testnet alpha. Names have no renewal period. This network is for testing.
-              </p>
-            </section>
+            {!site.dedicated && connection}
+            {!site.dedicated && (
+              <section className="context-panel guide">
+                <h2>Claim it. Use it.</h2>
+                <ol>
+                  <li>
+                    <span>1</span>
+                    <div>
+                      <h3>Choose a name</h3>
+                      <p>Names are claimed on a first-come basis.</p>
+                    </div>
+                  </li>
+                  <li>
+                    <span>2</span>
+                    <div>
+                      <h3>Approve the steps</h3>
+                      <p>Claim your name, select its resolver and save your records.</p>
+                    </div>
+                  </li>
+                  <li>
+                    <span>3</span>
+                    <div>
+                      <h3>Share your .qrl</h3>
+                      <p>Your name is ready after every step confirms.</p>
+                    </div>
+                  </li>
+                </ol>
+                <p className="alpha-note">
+                  Testnet alpha. Names have no renewal period. This network is for testing.
+                </p>
+              </section>
+            )}
           </aside>
         </div>
       </main>
-      <footer>
-        <span>QNS / QRL Name Service</span>
-        <a href="https://github.com/DigitalGuards/myqrlwallet-qns" target="_blank" rel="noreferrer">
-          Source code
-        </a>
-        <a href="https://qrlwallet.com" target="_blank" rel="noreferrer">
-          MyQRLWallet
-        </a>
-      </footer>
+      {site.dedicated ? (
+        <SiteFooter site={site} />
+      ) : (
+        <footer>
+          <span>QNS / QRL Name Service</span>
+          <a href={site.links.source} target="_blank" rel="noreferrer">
+            {site.links.sourceLabel}
+          </a>
+          {site.links.footer.map((link) => (
+            <a key={link.href} href={link.href} target="_blank" rel="noreferrer">
+              {link.label}
+            </a>
+          ))}
+        </footer>
+      )}
       {picker && (
         <WalletPicker
+          prompt={site.dedicated ? "Choose a wallet." : "Choose how to use MyQRLWallet."}
           controller={controller}
           onClose={() => {
             setPicker(false);

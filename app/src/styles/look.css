@@ -1,0 +1,55 @@
+/* Look of the dotqrl site: deep navy page, one warm amber accent, Archivo headings
+   and Source Sans 3 text. Amber is used as a fill with dark text and as the
+   link colour on navy only, because amber text on a light page fails contrast. */
+html[data-site="dotqrl"] {
+  --q-font-head: "Archivo Variable", system-ui, sans-serif;
+  --q-font-body: "Source Sans 3 Variable", system-ui, sans-serif;
+  --q-font-mono: "JetBrains Mono Variable", ui-monospace, monospace;
+  --q-name-font: var(--q-font-head);
+  --q-head-weight: 700;
+  --q-head-tracking: -0.02em;
+  --q-bg: #f6f8fa;
+  --q-text: #0a1720;
+  --q-muted: #4a5a68;
+  --q-rule: #d3dbe2;
+  --q-line: #7d8c99;
+  --q-field: #ffffff;
+  --q-placeholder: #5f6f7c;
+  --q-hover: #e9eef2;
+  --q-link: #0a1720;
+  --q-focus: #a35f00;
+  --q-accent: #f5a524;
+  --q-accent-hover: #e0941a;
+  --q-on-accent: #0a1720;
+  --q-eyebrow: #9a5b00;
+  --q-disabled-bg: #e8e1cf;
+  --q-disabled-text: #5a4b22;
+  --q-error: #9b1c1c;
+  --q-error-bg: #fbeaea;
+  --q-note-bg: #e9eef2;
+  --q-note-rule: #0a1720;
+}
+@media (prefers-color-scheme: dark) {
+  html[data-site="dotqrl"] {
+    --q-bg: #0a1720;
+    --q-text: #e8eef4;
+    --q-muted: #a3b2c0;
+    --q-rule: #1f3140;
+    --q-line: #5d7184;
+    --q-field: #0e202c;
+    --q-placeholder: #8496a5;
+    --q-hover: #12293a;
+    --q-link: #f5a524;
+    --q-focus: #f5a524;
+    --q-accent: #f5a524;
+    --q-accent-hover: #ffb93d;
+    --q-on-accent: #0a1720;
+    --q-eyebrow: #f5a524;
+    --q-disabled-bg: #3a3322;
+    --q-disabled-text: #e3d8bd;
+    --q-error: #ffb4b4;
+    --q-error-bg: #2a1518;
+    --q-note-bg: #12293a;
+    --q-note-rule: #f5a524;
+  }
+}

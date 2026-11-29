@@ -1,0 +1,659 @@
+/* Dedicated QNS site (VITE_SITE=dotqrl). Structure only: every colour, face
+   and weight comes from the look file (look.css) through the
+   --q-* custom properties. Loaded after style.css, so each rule carries the
+   site attribute that index.html sets on the root element. */
+html[data-site="dotqrl"] {
+  --color-background: var(--q-bg);
+  --color-surface: var(--q-bg);
+  --color-border: var(--q-rule);
+  --color-primary: var(--q-link);
+  --color-muted: var(--q-muted);
+  --font-sans: var(--q-font-body);
+  --font-display: var(--q-font-head);
+  --font-mono: var(--q-font-mono);
+  color-scheme: light dark;
+  color: var(--q-text);
+  background: var(--q-bg);
+  font-family: var(--q-font-body);
+}
+[data-site="dotqrl"] body {
+  background: var(--q-bg);
+  color: var(--q-text);
+  font-size: 17px;
+  line-height: 1.5;
+}
+[data-site="dotqrl"] a {
+  color: var(--q-link);
+}
+[data-site="dotqrl"] :focus-visible {
+  outline-color: var(--q-focus);
+}
+[data-site="dotqrl"] h1,
+[data-site="dotqrl"] h2,
+[data-site="dotqrl"] h3 {
+  font-family: var(--q-font-head);
+  color: var(--q-text);
+}
+[data-site="dotqrl"] h2 {
+  font-size: 1.5rem;
+  font-weight: var(--q-head-weight);
+  letter-spacing: var(--q-head-tracking);
+}
+[data-site="dotqrl"] h3 {
+  font-size: 1.05rem;
+  font-weight: var(--q-head-weight);
+  letter-spacing: 0;
+}
+[data-site="dotqrl"] .muted,
+[data-site="dotqrl"] .section-heading > p:last-child,
+[data-site="dotqrl"] .guide p {
+  color: var(--q-muted);
+}
+[data-site="dotqrl"] .eyebrow {
+  display: none;
+}
+
+/* Header: wordmark, one line of navigation, the wallet button. */
+[data-site="dotqrl"] .site-header {
+  width: 100%;
+  max-width: 960px;
+  margin: 0 auto;
+  min-height: 0;
+  padding: 20px 24px;
+  border: 0;
+  border-bottom: 1px solid var(--q-rule);
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+[data-site="dotqrl"] .wordmark {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  font-family: var(--q-font-head);
+  font-size: 24px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  line-height: 1;
+  color: var(--q-text);
+}
+[data-site="dotqrl"] .wordmark span {
+  padding: 0;
+  border: 0;
+  font-family: var(--q-font-body);
+  font-size: 13px;
+  font-weight: 400;
+  letter-spacing: 0;
+  color: var(--q-muted);
+}
+[data-site="dotqrl"] nav a {
+  font-size: 16px;
+  font-weight: 500;
+  color: var(--q-muted);
+}
+[data-site="dotqrl"] nav a:hover {
+  color: var(--q-text);
+  text-decoration: underline;
+}
+[data-site="dotqrl"] .site-header nav {
+  margin-right: 24px;
+}
+
+/* Buttons: amber fill for the main action, outline for the rest. */
+[data-site="dotqrl"] button {
+  background: var(--q-accent);
+  color: var(--q-on-accent);
+  border: 1px solid transparent;
+  border-radius: 6px;
+  font-family: var(--q-font-body);
+  font-weight: 600;
+}
+[data-site="dotqrl"] button:hover:not(:disabled) {
+  background: var(--q-accent-hover);
+}
+[data-site="dotqrl"] button.secondary,
+[data-site="dotqrl"] .site-header button.secondary {
+  background: transparent;
+  color: var(--q-text);
+  border-color: var(--q-line);
+  border-radius: 6px;
+  padding: 0.6rem 1.1rem;
+  font-size: 15px;
+}
+[data-site="dotqrl"] button.secondary:hover:not(:disabled),
+[data-site="dotqrl"] .site-header button.secondary:hover:not(:disabled) {
+  background: var(--q-hover);
+}
+[data-site="dotqrl"] button.text-button {
+  background: transparent;
+  color: var(--q-link);
+  font-weight: 500;
+}
+[data-site="dotqrl"] button:disabled {
+  opacity: 0.55;
+}
+
+/* Page and sections: plain, separated by thin rules. */
+[data-site="dotqrl"] .page {
+  max-width: 960px;
+  padding: clamp(40px, 8vh, 80px) 24px 72px;
+}
+[data-site="dotqrl"] .intro {
+  text-align: left;
+  padding-bottom: 28px;
+}
+[data-site="dotqrl"] .intro h1 {
+  font-size: clamp(2.4rem, 6vw, 3.8rem);
+  line-height: 1.05;
+  letter-spacing: var(--q-head-tracking);
+  font-weight: var(--q-head-weight);
+  margin: 0 0 14px;
+  color: var(--q-text);
+}
+[data-site="dotqrl"] .intro h1 span {
+  color: var(--q-text);
+}
+[data-site="dotqrl"] .intro-copy {
+  max-width: 36rem;
+  margin: 0;
+  color: var(--q-muted);
+  font-size: 1.15rem;
+}
+[data-site="dotqrl"] .workspace {
+  display: block;
+}
+[data-site="dotqrl"] .side-column {
+  display: none;
+}
+[data-site="dotqrl"] .panel,
+[data-site="dotqrl"] .panel:first-child,
+[data-site="dotqrl"] .context-panel {
+  border: 0;
+  border-top: 1px solid var(--q-rule);
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  margin: 0;
+  padding: 40px 0;
+}
+[data-site="dotqrl"] #register {
+  border-top: 0;
+  padding-top: 8px;
+}
+[data-site="dotqrl"] #register .section-heading {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+[data-site="dotqrl"] .section-heading {
+  margin-bottom: 20px;
+}
+[data-site="dotqrl"] .section-heading h2 + p {
+  font-size: 16px;
+}
+[data-site="dotqrl"] .context-panel h2 {
+  font-family: var(--q-font-head);
+  font-size: 1.5rem;
+  margin-bottom: 20px;
+}
+
+/* Search: one large field with a fixed .qrl suffix. */
+[data-site="dotqrl"] label:not(.checkbox-label) {
+  color: var(--q-muted);
+  font-size: 14px;
+}
+[data-site="dotqrl"] #register form > label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+[data-site="dotqrl"] input:not([type="checkbox"]) {
+  border: 1px solid var(--q-line);
+  border-radius: 6px;
+  background: var(--q-field);
+  color: var(--q-text);
+  font-family: var(--q-font-body);
+}
+[data-site="dotqrl"] input::placeholder {
+  color: var(--q-placeholder);
+}
+[data-site="dotqrl"] input[type="checkbox"] {
+  accent-color: var(--q-accent);
+}
+[data-site="dotqrl"] .search-controls {
+  gap: 12px;
+}
+[data-site="dotqrl"] .name-field {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  align-items: center;
+  border: 1px solid var(--q-line);
+  border-radius: 6px;
+  background: var(--q-field);
+}
+[data-site="dotqrl"] .name-field:focus-within {
+  outline: 2px solid var(--q-focus);
+  outline-offset: 2px;
+}
+[data-site="dotqrl"] .name-field input:not([type="checkbox"]) {
+  flex: 1;
+  border: 0;
+  background: transparent;
+  outline: none;
+  padding: 1.05rem 0 1.05rem 1.1rem;
+  font-family: var(--q-name-font);
+  font-size: clamp(20px, 3.4vw, 26px);
+}
+[data-site="dotqrl"] .name-suffix {
+  padding-right: 1.1rem;
+  font-family: var(--q-name-font);
+  font-size: clamp(20px, 3.4vw, 26px);
+  color: var(--q-muted);
+}
+[data-site="dotqrl"] .search-controls > button {
+  padding: 0 2rem;
+  font-size: 17px;
+}
+
+/* Rows. */
+[data-site="dotqrl"] .search-result,
+[data-site="dotqrl"] .detail-row,
+[data-site="dotqrl"] .claim-summary,
+[data-site="dotqrl"] .claim-progress li,
+[data-site="dotqrl"] .owned-names li,
+[data-site="dotqrl"] .claim-progress .detail-row {
+  border-color: var(--q-rule);
+}
+[data-site="dotqrl"] dt {
+  color: var(--q-muted);
+  font-size: 13px;
+}
+[data-site="dotqrl"] dd {
+  font-size: 16px;
+}
+[data-site="dotqrl"] dd.font-mono,
+[data-site="dotqrl"] .font-mono {
+  font-family: var(--q-font-mono);
+  font-size: 13px;
+  color: var(--q-text);
+}
+[data-site="dotqrl"] .search-result dl .detail-row:first-child dd,
+[data-site="dotqrl"] .owned-names dl .detail-row:first-child dd {
+  font-family: var(--q-name-font);
+  font-size: 18px;
+}
+[data-site="dotqrl"] .step-number {
+  color: var(--q-muted);
+}
+[data-site="dotqrl"] .claim-progress li[aria-current="step"] {
+  border-left-color: var(--q-accent);
+}
+[data-site="dotqrl"] .message {
+  color: var(--q-text);
+  background: var(--q-note-bg);
+  border-left: 3px solid var(--q-note-rule);
+  border-radius: 0;
+}
+[data-site="dotqrl"] .message.error {
+  color: var(--q-error);
+  background: var(--q-error-bg);
+  border-left-color: var(--q-error);
+}
+
+/* About. */
+[data-site="dotqrl"] .about-row {
+  display: grid;
+  grid-template-columns: 220px minmax(0, 1fr);
+  gap: 8px 32px;
+  padding: 18px 0;
+  border-top: 1px solid var(--q-rule);
+}
+[data-site="dotqrl"] .about-row:first-of-type {
+  border-top: 0;
+  padding-top: 0;
+}
+[data-site="dotqrl"] .about-text p + p {
+  margin-top: 8px;
+}
+[data-site="dotqrl"] .about-text a {
+  margin-right: 12px;
+}
+
+/* Footer. */
+[data-site="dotqrl"] .site-footer {
+  display: block;
+  max-width: 960px;
+  padding: 32px 24px 48px;
+  border-top: 1px solid var(--q-rule);
+  color: var(--q-muted);
+  font-size: 14px;
+}
+[data-site="dotqrl"] .site-footer p + p {
+  margin-top: 10px;
+}
+[data-site="dotqrl"] .footer-links a {
+  margin-right: 20px;
+}
+
+/* Wallet picker and approval hint. */
+[data-site="dotqrl"] .wallet-dialog {
+  border: 1px solid var(--q-line);
+  border-radius: 8px;
+  color: var(--q-text);
+  background: var(--q-bg);
+  box-shadow: none;
+}
+[data-site="dotqrl"] .wallet-dialog::backdrop {
+  background: rgb(0 0 0 / 55%);
+}
+[data-site="dotqrl"] button.wallet-option {
+  color: var(--q-text);
+  background: transparent;
+  border-color: var(--q-line);
+  border-radius: 6px;
+}
+[data-site="dotqrl"] button.wallet-option:hover:not(:disabled) {
+  background: var(--q-hover);
+}
+[data-site="dotqrl"] .wallet-option span {
+  color: var(--q-muted);
+}
+[data-site="dotqrl"] .approval-hint-host qrl-approval-hint {
+  border-radius: 8px;
+  background: var(--q-bg);
+  box-shadow: 0 0 0 1px var(--q-line);
+}
+[data-site="dotqrl"] .skip-link {
+  background: var(--q-bg);
+  color: var(--q-text);
+}
+
+@media (max-width: 800px) {
+  [data-site="dotqrl"] .site-header nav {
+    display: flex;
+  }
+}
+@media (max-width: 640px) {
+  [data-site="dotqrl"] .site-header {
+    width: 100%;
+    flex-wrap: wrap;
+    padding: 16px 20px;
+    gap: 14px;
+  }
+  [data-site="dotqrl"] .site-header nav {
+    order: 3;
+    width: 100%;
+    margin: 0;
+    gap: 20px;
+  }
+  [data-site="dotqrl"] .page {
+    padding: 32px 20px 48px;
+  }
+  [data-site="dotqrl"] .search-controls {
+    flex-direction: column;
+  }
+  [data-site="dotqrl"] .search-controls > button {
+    padding: 0.95rem 1rem;
+  }
+  [data-site="dotqrl"] .about-row {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 6px;
+  }
+  [data-site="dotqrl"] .site-footer {
+    padding: 28px 20px 40px;
+  }
+}
+
+/* Optional quiet line under the hero sentence (VITE_HERO_LINE). */
+[data-site="dotqrl"] .hero-line {
+  margin-top: 14px;
+  color: var(--q-muted);
+  font-size: 15px;
+}
+/* The connection details sit in the About section as its last row group. */
+[data-site="dotqrl"] .about-row .detail-row:first-child {
+  padding-top: 0;
+}
+
+/* Primary buttons that cannot be used yet stay readable and keep their shape. */
+[data-site="dotqrl"] button:disabled:not(.secondary):not(.text-button) {
+  opacity: 1;
+  background: var(--q-disabled-bg);
+  color: var(--q-disabled-text);
+  border-color: var(--q-line);
+}
+
+/* Hero: amber eyebrow, large headline, search on the left, the address-to-name figure on the right. */
+[data-site="dotqrl"] .eyebrow {
+  display: block;
+  margin-bottom: 14px;
+  font-family: var(--q-font-body);
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.18em;
+  color: var(--q-eyebrow);
+}
+[data-site="dotqrl"] .intro .eyebrow {
+  margin-bottom: 18px;
+}
+[data-site="dotqrl"] .hero.page {
+  max-width: 1080px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 400px);
+  column-gap: 72px;
+  align-items: start;
+}
+[data-site="dotqrl"] .hero .workspace,
+[data-site="dotqrl"] .hero .main-column {
+  display: contents;
+}
+[data-site="dotqrl"] .hero .intro {
+  grid-column: 1;
+  grid-row: 1;
+  padding-bottom: 20px;
+}
+[data-site="dotqrl"] .hero #register {
+  grid-column: 1;
+  grid-row: 2;
+}
+[data-site="dotqrl"] .hero .hero-motif {
+  grid-column: 2;
+  grid-row: 1 / span 2;
+  align-self: start;
+  margin-top: 72px;
+  min-width: 0;
+}
+[data-site="dotqrl"] .hero .main-column > section:not(#register) {
+  grid-column: 1 / -1;
+}
+[data-site="dotqrl"] .hero .intro h1 {
+  font-size: clamp(2.7rem, 6.2vw, 4.9rem);
+  line-height: 1.02;
+}
+[data-site="dotqrl"] .hero .intro-copy {
+  font-size: 1.25rem;
+}
+[data-site="dotqrl"] .motif-address {
+  width: 33ch;
+  max-width: 100%;
+  margin: 0;
+  font-family: var(--q-font-mono);
+  font-size: 14px;
+  line-height: 1.65;
+  color: var(--q-muted);
+  word-break: break-all;
+}
+[data-site="dotqrl"] .motif-rule {
+  display: block;
+  width: 1px;
+  height: 48px;
+  margin: 22px 0;
+  background: var(--q-line);
+}
+[data-site="dotqrl"] .motif-name {
+  margin: 0;
+  font-family: var(--q-font-head);
+  font-size: clamp(2.8rem, 5.2vw, 4rem);
+  font-weight: 700;
+  letter-spacing: -0.03em;
+  line-height: 1.05;
+  color: var(--q-text);
+  overflow-wrap: anywhere;
+}
+[data-site="dotqrl"] .motif-name.name-l {
+  font-size: clamp(2.2rem, 4vw, 3.1rem);
+}
+[data-site="dotqrl"] .motif-name.name-xl {
+  font-size: clamp(1.6rem, 3vw, 2.3rem);
+}
+[data-site="dotqrl"] .motif-name span {
+  color: var(--q-eyebrow);
+}
+
+/* How it works: three numbered sentences between the hero and My names. */
+[data-site="dotqrl"] .how {
+  padding: 36px 0;
+  border-top: 1px solid var(--q-rule);
+  border-bottom: 1px solid var(--q-rule);
+}
+[data-site="dotqrl"] .how ol {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 32px;
+  margin: 18px 0 0;
+  padding: 0;
+  list-style: none;
+  counter-reset: step;
+}
+[data-site="dotqrl"] .how li {
+  counter-increment: step;
+  font-size: 1.1rem;
+  line-height: 1.45;
+}
+[data-site="dotqrl"] .how li::before {
+  content: counter(step);
+  display: block;
+  margin-bottom: 8px;
+  font-family: var(--q-font-head);
+  font-size: 3.2rem;
+  font-weight: 700;
+  line-height: 1;
+  color: var(--q-eyebrow);
+}
+
+/* Where your name works: a label on the left, a small real example on the right. */
+[data-site="dotqrl"] .where-rows {
+  margin: 0;
+}
+[data-site="dotqrl"] .where-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 8px 32px;
+  align-items: baseline;
+  padding: 16px 0;
+  border-top: 1px solid var(--q-rule);
+}
+[data-site="dotqrl"] .where-row:first-child {
+  border-top: 0;
+  padding-top: 0;
+}
+[data-site="dotqrl"] .where-row dt {
+  margin: 0;
+  font-size: 16px;
+  color: var(--q-text);
+}
+[data-site="dotqrl"] .where-row dd {
+  font-family: var(--q-font-mono);
+  font-size: 14px;
+  color: var(--q-muted);
+  overflow-wrap: anywhere;
+}
+[data-site="dotqrl"] .where-row .ex-name {
+  color: var(--q-text);
+}
+
+/* Footer: wordmark, links, partner line, test-network line. */
+[data-site="dotqrl"] .footer-brand {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-bottom: 22px;
+}
+[data-site="dotqrl"] .footer-mark {
+  font-family: var(--q-font-head);
+  font-size: 2.4rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  line-height: 1;
+  color: var(--q-text);
+}
+[data-site="dotqrl"] .footer-sub {
+  font-size: 14px;
+  color: var(--q-muted);
+}
+[data-site="dotqrl"] .footer-links {
+  margin-bottom: 18px;
+}
+
+/* Amber keyboard focus and form controls in both schemes. */
+[data-site="dotqrl"] :focus-visible {
+  outline: 2px solid var(--q-focus);
+  outline-offset: 3px;
+}
+[data-site="dotqrl"] .name-field:focus-within {
+  outline-color: var(--q-focus);
+}
+[data-site="dotqrl"] input:not([type="checkbox"]) {
+  caret-color: var(--q-focus);
+}
+[data-site="dotqrl"] input:not([type="checkbox"]):focus-visible {
+  outline: 2px solid var(--q-focus);
+  outline-offset: 2px;
+  border-color: var(--q-focus);
+}
+[data-site="dotqrl"] .name-field input:not([type="checkbox"]):focus-visible {
+  outline: none;
+  border-color: transparent;
+}
+[data-site="dotqrl"] input[type="checkbox"] {
+  accent-color: var(--q-accent);
+}
+[data-site="dotqrl"] ::selection {
+  background: var(--q-accent);
+  color: var(--q-on-accent);
+}
+
+@media (max-width: 800px) {
+  [data-site="dotqrl"] .hero.page {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  [data-site="dotqrl"] .hero .hero-motif {
+    grid-column: 1;
+    grid-row: 3;
+    align-self: start;
+    margin-top: 28px;
+  }
+  [data-site="dotqrl"] .how ol {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 24px;
+  }
+  [data-site="dotqrl"] .where-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* The hero is wider than the plain page; the header and footer follow it. */
+[data-site="dotqrl"] body:has(.hero) .site-header,
+[data-site="dotqrl"] body:has(.hero) .site-footer {
+  max-width: 1080px;
+}

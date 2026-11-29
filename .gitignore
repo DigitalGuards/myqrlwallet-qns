@@ -34,3 +34,5 @@ Thumbs.db
 
 # Local operating notes; never tracked (private infrastructure detail)
 CLAUDE.md
+
+app/dist-preview/

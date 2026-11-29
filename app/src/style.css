@@ -1,4 +1,11 @@
 @import "tailwindcss";
+/* Files of the dedicated site and its notes hold words such as "shadow" and "inline"
+   that are not utility classes of this page. */
+@source not "../deploy";
+@source not "./styles";
+@source not "./connect-ui-styles.test.ts";
+@source not "./Hero.test.tsx";
+@source not "./App.dotqrl.test.tsx";
 
 @theme {
   --font-sans: "Instrument Sans Variable", system-ui, sans-serif;

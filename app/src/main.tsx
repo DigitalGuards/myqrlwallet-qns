@@ -1,8 +1,4 @@
 import { createRoot } from "react-dom/client";
-import "@fontsource-variable/instrument-sans/index.css";
-import "@fontsource-variable/sora/index.css";
-import "@fontsource-variable/jetbrains-mono/index.css";
-import "./style.css";
 import { App } from "./App";
 import { errorMessage, httpProvider, loadConfig } from "./rpc";
 import { WalletController } from "./wallet";
