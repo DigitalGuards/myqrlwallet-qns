@@ -10,18 +10,44 @@ export function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : "The request failed. Please try again.";
 }
 
+/** Retries after HTTP 429, each waiting as the answer says, capped per wait. */
+export const RATE_LIMIT_RETRIES = 3;
+export const RATE_LIMIT_MAX_WAIT_MS = 30_000;
+const RATE_LIMIT_DEFAULT_WAIT_MS = 2_000;
+
+function seconds(value: string | null): number | null {
+  if (value === null || !/^\d+$/.test(value.trim())) return null;
+  return Number(value.trim()) * 1000;
+}
+
+/** Retry-After seconds, else RateLimit-Reset seconds, else a short default; never above the cap. */
+function rateLimitWait(response: Response): number {
+  const wait =
+    seconds(response.headers.get("Retry-After")) ??
+    seconds(response.headers.get("RateLimit-Reset")) ??
+    RATE_LIMIT_DEFAULT_WAIT_MS;
+  return Math.min(wait, RATE_LIMIT_MAX_WAIT_MS);
+}
+
 export function httpProvider(url: string): RpcProvider {
   let id = 0;
   return {
     async request({ method, params = [] }) {
       const requestId = ++id;
-      const response = await fetch(url, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ jsonrpc: "2.0", id: requestId, method, params }),
-        signal: AbortSignal.timeout(20_000),
-        credentials: "omit",
-      });
+      const send = () =>
+        fetch(url, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ jsonrpc: "2.0", id: requestId, method, params }),
+          signal: AbortSignal.timeout(20_000),
+          credentials: "omit",
+        });
+      let response = await send();
+      // A fetch that rejects (timeout or abort) throws out of send and is never retried.
+      for (let retry = 0; response.status === 429 && retry < RATE_LIMIT_RETRIES; retry++) {
+        await new Promise((resolve) => setTimeout(resolve, rateLimitWait(response)));
+        response = await send();
+      }
       let body: unknown;
       try {
         body = await response.json();

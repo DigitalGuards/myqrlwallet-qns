@@ -72,7 +72,62 @@ export const OWNED_NAME_CHECKS = 500;
  */
 export const LOGLESS_HINT_CHECKS = 25;
 
+/**
+ * Blocks re-read on every call when the node reports no finalized block. Chain finality takes
+ * two epochs; the public test network finalizes about 22 blocks behind the head at 60 second
+ * slots, so a tail of 128 blocks stays well inside the window where a reorganisation can occur.
+ */
+export const LOG_TAIL_BLOCKS = 128n;
+
+interface CachedScan {
+  key: string;
+  /** Last block whose logs are held; every later block is read again. */
+  scanned: bigint;
+  logs: unknown[][];
+}
+
+/**
+ * In-memory ownership logs for one network, registry, resolver, deployment block and filter
+ * set. The caller creates it and passes it to every listOwnedNames call for that setup. It is
+ * filled only by a complete scan, and a call whose setup differs reads everything itself.
+ */
+export class OwnedLogCache {
+  /** @internal */
+  state: CachedScan | null = null;
+}
+
+function logBlock(item: unknown): bigint {
+  try {
+    return isRecord(item) ? quantity(item.blockNumber) : 0n;
+  } catch {
+    return 0n;
+  }
+}
+
+/** The newest block whose logs can no longer change: finalized, else a fixed tail behind head. */
+async function stableBlock(provider: RpcProvider, head: bigint): Promise<bigint> {
+  let boundary = head > LOG_TAIL_BLOCKS ? head - LOG_TAIL_BLOCKS : 0n;
+  try {
+    const block = await provider.request({
+      method: "qrl_getBlockByNumber",
+      params: ["finalized", false],
+    });
+    if (isRecord(block)) {
+      const finalized = quantity(block.number);
+      if (finalized <= head) boundary = finalized;
+    }
+  } catch {
+    // A node without the finalized tag keeps the fixed tail.
+  }
+  return boundary;
+}
+
 export interface OwnedNameOptions {
+  /**
+   * Logs from earlier calls. The first call with a cache reads every block; later calls read
+   * the blocks after the last stable one, plus the unstable tail again.
+   */
+  cache?: OwnedLogCache;
   /** Most candidates verified with an owner() call; see the candidate order in listOwnedNames. */
   limit?: number;
   /** Called with the number of names from the account's ownership logs left unchecked at the limit. */
@@ -141,18 +196,40 @@ export async function listOwnedNames(
   const deploymentBlock = config.deploymentBlock ?? 1;
   if (!Number.isSafeInteger(deploymentBlock) || deploymentBlock <= 0)
     throw new Error("Deployment block must be a positive integer");
-  const [ownership = [], spellings = [], transfers = []] = await scanLogs(
+  const filters = [
+    { address: registry, topics: [eventTopic, parentTopic] },
+    { address: resolver, topics: [nameTopic] },
+    { address: registry, topics: [transferTopic] },
+  ];
+  const cache = options.cache;
+  const key = JSON.stringify([config.network, config.chainId, deploymentBlock, filters]);
+  const held = cache?.state;
+  const reusable = held?.key === key && held.scanned <= head ? held : null;
+  const first = BigInt(deploymentBlock);
+  const fresh = await scanLogs(
     provider,
-    [
-      { address: registry, topics: [eventTopic, parentTopic] },
-      { address: resolver, topics: [nameTopic] },
-      { address: registry, topics: [transferTopic] },
-    ],
-    BigInt(deploymentBlock),
+    filters,
+    reusable ? reusable.scanned + 1n : first,
     head,
     signal,
   );
   signal?.throwIfAborted();
+  const [ownership = [], spellings = [], transfers = []] = fresh.map((logs, index) => [
+    ...(reusable?.logs[index] ?? []),
+    ...logs,
+  ]);
+  if (cache) {
+    const stable = await stableBlock(provider, head);
+    signal?.throwIfAborted();
+    const scanned = reusable && reusable.scanned > stable ? reusable.scanned : stable;
+    cache.state = {
+      key,
+      scanned: scanned < first ? first - 1n : scanned,
+      logs: [ownership, spellings, transfers].map((logs) =>
+        logs.filter((item) => logBlock(item) <= scanned),
+      ),
+    };
+  }
   /** Every .qrl node seen, with its label hash. */
   const labels = new Map<string, string>();
   /** Ownership changes from NewOwner under .qrl and from Transfer, with chain positions. */

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { httpProvider, errorMessage } from "./rpc";
+import { httpProvider, errorMessage, isRecord } from "./rpc";
 
 afterEach(() => vi.unstubAllGlobals());
 describe("RPC boundary", () => {
@@ -57,4 +57,73 @@ it("reports an HTTP failure when the endpoint returns a non-JSON error", async (
   await expect(
     httpProvider("https://example.test").request({ method: "qrl_getLogs" }),
   ).rejects.toThrow("Network request failed (503)");
+});
+
+describe("HTTP 429 handling", () => {
+  const ok = () => new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result: "0x1" }));
+  const limited = (headers: Record<string, string>) =>
+    new Response("Too many requests", { status: 429, headers });
+  afterEach(() => vi.useRealTimers());
+
+  it("waits as Retry-After says, then sends the same request again", async () => {
+    vi.useFakeTimers();
+    const fetch = vi
+      .fn()
+      .mockResolvedValueOnce(limited({ "Retry-After": "7" }))
+      .mockResolvedValueOnce(ok());
+    vi.stubGlobal("fetch", fetch);
+    const result = httpProvider("https://example.test").request({ method: "qrl_chainId" });
+    await vi.advanceTimersByTimeAsync(6_999);
+    expect(fetch).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1);
+    await expect(result).resolves.toBe("0x1");
+    expect(fetch).toHaveBeenCalledTimes(2);
+    const bodies: unknown[] = fetch.mock.calls.map((call: unknown[]) =>
+      isRecord(call[1]) ? call[1].body : undefined,
+    );
+    expect(bodies[1]).toBe(bodies[0]);
+  });
+
+  it("falls back to RateLimit-Reset, then to a short default, and caps each wait", async () => {
+    vi.useFakeTimers();
+    const fetch = vi
+      .fn()
+      .mockResolvedValueOnce(limited({ "RateLimit-Reset": "3" }))
+      .mockResolvedValueOnce(limited({}))
+      .mockResolvedValueOnce(limited({ "Retry-After": "3600" }))
+      .mockResolvedValueOnce(ok());
+    vi.stubGlobal("fetch", fetch);
+    const result = httpProvider("https://example.test").request({ method: "qrl_chainId" });
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(fetch).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(fetch).toHaveBeenCalledTimes(3);
+    await vi.advanceTimersByTimeAsync(30_000);
+    await expect(result).resolves.toBe("0x1");
+    expect(fetch).toHaveBeenCalledTimes(4);
+  });
+
+  it("ends in the existing error when every retry is refused", async () => {
+    vi.useFakeTimers();
+    const fetch = vi
+      .fn()
+      .mockImplementation(() => Promise.resolve(limited({ "Retry-After": "1" })));
+    vi.stubGlobal("fetch", fetch);
+    const result = httpProvider("https://example.test").request({ method: "qrl_chainId" });
+    const settled = expect(result).rejects.toThrow("Network request failed (429)");
+    await vi.advanceTimersByTimeAsync(10_000);
+    await settled;
+    expect(fetch).toHaveBeenCalledTimes(4);
+  });
+
+  it("does not retry a request that was aborted", async () => {
+    const fetch = vi
+      .fn()
+      .mockRejectedValue(Object.assign(new Error("aborted"), { name: "AbortError" }));
+    vi.stubGlobal("fetch", fetch);
+    await expect(
+      httpProvider("https://example.test").request({ method: "qrl_chainId" }),
+    ).rejects.toThrow("aborted");
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
 });
