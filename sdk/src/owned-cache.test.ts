@@ -127,6 +127,29 @@ describe("incremental owned-name scan", () => {
     expect(cache.state).toBe(before);
   });
 
+  it("keeps a malformed answer out of the cache so the next call recovers", async () => {
+    const chain = new RangedChain();
+    chain.add("alice", ACCOUNT, 500n);
+    const cache = new OwnedLogCache();
+    await list(chain, cache);
+    const before = cache.state;
+    chain.head += 5n;
+    const good = chain.logs;
+    const bad = {
+      address: config.contracts.QNSRegistry,
+      topics: ["0x01"],
+      data: "0x",
+      blockNumber: "0x10",
+      logIndex: "0xffff",
+    };
+    chain.stamped.set(bad, chain.head - 1n);
+    chain.logs = [...good, bad];
+    await expect(list(chain, cache)).rejects.toThrow("Invalid");
+    expect(cache.state).toBe(before);
+    chain.logs = good;
+    expect(await list(chain, cache)).toEqual(await list(chain));
+  });
+
   it("does not use a cache from another network, contract set or deployment block", async () => {
     const chain = new RangedChain();
     chain.add("alice", ACCOUNT, 500n);

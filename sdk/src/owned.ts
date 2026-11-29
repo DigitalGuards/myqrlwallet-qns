@@ -96,11 +96,11 @@ export class OwnedLogCache {
   state: CachedScan | null = null;
 }
 
-function logBlock(item: unknown): bigint {
+function logBlock(item: unknown): bigint | null {
   try {
-    return isRecord(item) ? quantity(item.blockNumber) : 0n;
+    return isRecord(item) ? quantity(item.blockNumber) : null;
   } catch {
-    return 0n;
+    return null;
   }
 }
 
@@ -218,18 +218,6 @@ export async function listOwnedNames(
     ...(reusable?.logs[index] ?? []),
     ...logs,
   ]);
-  if (cache) {
-    const stable = await stableBlock(provider, head);
-    signal?.throwIfAborted();
-    const scanned = reusable && reusable.scanned > stable ? reusable.scanned : stable;
-    cache.state = {
-      key,
-      scanned: scanned < first ? first - 1n : scanned,
-      logs: [ownership, spellings, transfers].map((logs) =>
-        logs.filter((item) => logBlock(item) <= scanned),
-      ),
-    };
-  }
   /** Every .qrl node seen, with its label hash. */
   const labels = new Map<string, string>();
   /** Ownership changes from NewOwner under .qrl and from Transfer, with chain positions. */
@@ -279,6 +267,24 @@ export async function listOwnedNames(
     )
       throw new Error("Invalid native transfer topics");
     changes.push({ node: node.slice(0, 66), owner: decodeOwner(item.data), ...logPosition(item) });
+  }
+  // The cache takes the logs only after every ownership and transfer log has passed validation
+  // and every block number is readable, so one bad answer cannot stay in it.
+  if (cache) {
+    const all = [ownership, spellings, transfers];
+    const blocks = all.map((logs) => logs.map(logBlock));
+    if (blocks.every((list) => list.every((block) => block !== null))) {
+      const stable = await stableBlock(provider, head);
+      signal?.throwIfAborted();
+      const scanned = reusable && reusable.scanned > stable ? reusable.scanned : stable;
+      cache.state = {
+        key,
+        scanned: scanned < first ? first - 1n : scanned,
+        logs: all.map((logs, index) =>
+          logs.filter((_, at) => (blocks[index]?.[at] ?? scanned + 1n) <= scanned),
+        ),
+      };
+    }
   }
   // The last ownership change of each node, in chain order (block, then log index).
   changes.sort((a, b) =>

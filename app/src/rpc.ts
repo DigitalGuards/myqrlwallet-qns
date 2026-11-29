@@ -13,19 +13,26 @@ export function errorMessage(error: unknown): string {
 /** Retries after HTTP 429, each waiting as the answer says, capped per wait. */
 export const RATE_LIMIT_RETRIES = 3;
 export const RATE_LIMIT_MAX_WAIT_MS = 30_000;
-const RATE_LIMIT_DEFAULT_WAIT_MS = 2_000;
+const RATE_LIMIT_BASE_WAIT_MS = 1_000;
 
 function seconds(value: string | null): number | null {
   if (value === null || !/^\d+$/.test(value.trim())) return null;
   return Number(value.trim()) * 1000;
 }
 
-/** Retry-After seconds, else RateLimit-Reset seconds, else a short default; never above the cap. */
-function rateLimitWait(response: Response): number {
+/**
+ * Retry-After seconds when present. RateLimit-Reset applies only when the window is used up
+ * (RateLimit-Remaining is 0): the concurrency guard refuses without Retry-After while the
+ * per-minute counter still has room, and clears within a second. Otherwise a short wait that
+ * grows a little with each retry. Never above the cap.
+ */
+function rateLimitWait(response: Response, retry: number): number {
+  const retryAfter = seconds(response.headers.get("Retry-After"));
+  const exhausted = seconds(response.headers.get("RateLimit-Remaining")) === 0;
   const wait =
-    seconds(response.headers.get("Retry-After")) ??
-    seconds(response.headers.get("RateLimit-Reset")) ??
-    RATE_LIMIT_DEFAULT_WAIT_MS;
+    retryAfter ??
+    (exhausted ? seconds(response.headers.get("RateLimit-Reset")) : null) ??
+    RATE_LIMIT_BASE_WAIT_MS * (retry + 1);
   return Math.min(wait, RATE_LIMIT_MAX_WAIT_MS);
 }
 
@@ -45,7 +52,7 @@ export function httpProvider(url: string): RpcProvider {
       let response = await send();
       // A fetch that rejects (timeout or abort) throws out of send and is never retried.
       for (let retry = 0; response.status === 429 && retry < RATE_LIMIT_RETRIES; retry++) {
-        await new Promise((resolve) => setTimeout(resolve, rateLimitWait(response)));
+        await new Promise((resolve) => setTimeout(resolve, rateLimitWait(response, retry)));
         response = await send();
       }
       let body: unknown;

@@ -84,23 +84,49 @@ describe("HTTP 429 handling", () => {
     expect(bodies[1]).toBe(bodies[0]);
   });
 
-  it("falls back to RateLimit-Reset, then to a short default, and caps each wait", async () => {
+  it("uses RateLimit-Reset only when RateLimit-Remaining is 0", async () => {
     vi.useFakeTimers();
     const fetch = vi
       .fn()
-      .mockResolvedValueOnce(limited({ "RateLimit-Reset": "3" }))
-      .mockResolvedValueOnce(limited({}))
-      .mockResolvedValueOnce(limited({ "Retry-After": "3600" }))
+      .mockResolvedValueOnce(limited({ "RateLimit-Remaining": "0", "RateLimit-Reset": "3" }))
       .mockResolvedValueOnce(ok());
     vi.stubGlobal("fetch", fetch);
     const result = httpProvider("https://example.test").request({ method: "qrl_chainId" });
-    await vi.advanceTimersByTimeAsync(3_000);
+    await vi.advanceTimersByTimeAsync(2_999);
+    expect(fetch).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1);
+    await expect(result).resolves.toBe("0x1");
+  });
+
+  it("waits a short time when the per-minute window still has room", async () => {
+    vi.useFakeTimers();
+    const guard = { "RateLimit-Remaining": "947", "RateLimit-Reset": "59" };
+    const fetch = vi
+      .fn()
+      .mockResolvedValueOnce(limited(guard))
+      .mockResolvedValueOnce(limited(guard))
+      .mockResolvedValueOnce(ok());
+    vi.stubGlobal("fetch", fetch);
+    const result = httpProvider("https://example.test").request({ method: "qrl_chainId" });
+    await vi.advanceTimersByTimeAsync(1_000);
     expect(fetch).toHaveBeenCalledTimes(2);
     await vi.advanceTimersByTimeAsync(2_000);
-    expect(fetch).toHaveBeenCalledTimes(3);
-    await vi.advanceTimersByTimeAsync(30_000);
     await expect(result).resolves.toBe("0x1");
-    expect(fetch).toHaveBeenCalledTimes(4);
+    expect(fetch).toHaveBeenCalledTimes(3);
+  });
+
+  it("prefers Retry-After and caps each wait", async () => {
+    vi.useFakeTimers();
+    const fetch = vi
+      .fn()
+      .mockResolvedValueOnce(limited({ "Retry-After": "3600", "RateLimit-Remaining": "5" }))
+      .mockResolvedValueOnce(ok());
+    vi.stubGlobal("fetch", fetch);
+    const result = httpProvider("https://example.test").request({ method: "qrl_chainId" });
+    await vi.advanceTimersByTimeAsync(29_999);
+    expect(fetch).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1);
+    await expect(result).resolves.toBe("0x1");
   });
 
   it("ends in the existing error when every retry is refused", async () => {
