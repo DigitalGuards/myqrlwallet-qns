@@ -1236,6 +1236,7 @@ export function App({
                     className="text-button"
                     disabled={namesLoading}
                     onClick={() => {
+                      logCache.clear();
                       setRefresh((value) => value + 1);
                       void refreshName();
                     }}
@@ -1277,6 +1278,7 @@ export function App({
                               className="text-button"
                               disabled={namesLoading}
                               onClick={() => {
+                                logCache.clear();
                                 setRefresh((value) => value + 1);
                                 if (readErrorName === name.name) void refreshName();
                               }}

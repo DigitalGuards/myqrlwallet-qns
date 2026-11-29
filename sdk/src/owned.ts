@@ -79,8 +79,13 @@ export const LOGLESS_HINT_CHECKS = 25;
  */
 export const LOG_TAIL_BLOCKS = 128n;
 
+/** A cache last filled by a full scan this long ago is read in full again. */
+export const LOG_CACHE_MAX_AGE_MS = 10 * 60 * 1000;
+
 interface CachedScan {
   key: string;
+  /** When a full scan last filled this cache (milliseconds since the epoch). */
+  fullAt: number;
   /** Last block whose logs are held; every later block is read again. */
   scanned: bigint;
   logs: unknown[][];
@@ -90,10 +95,19 @@ interface CachedScan {
  * In-memory ownership logs for one network, registry, resolver, deployment block and filter
  * set. The caller creates it and passes it to every listOwnedNames call for that setup. It is
  * filled only by a complete scan, and a call whose setup differs reads everything itself.
+ *
+ * Logs only propose candidates. Ownership is always read on chain with owner() at the snapshot
+ * block, so a wrong log answer can hide a name until the next full scan and can never show a
+ * wrong owner. A full scan runs again once LOG_CACHE_MAX_AGE_MS has passed since the last one,
+ * and after clear().
  */
 export class OwnedLogCache {
   /** @internal */
   state: CachedScan | null = null;
+  /** Drops every held log, so the next call reads all blocks. */
+  clear(): void {
+    this.state = null;
+  }
 }
 
 function logBlock(item: unknown): bigint | null {
@@ -204,8 +218,12 @@ export async function listOwnedNames(
   const cache = options.cache;
   const key = JSON.stringify([config.network, config.chainId, deploymentBlock, filters]);
   const held = cache?.state;
-  const reusable = held?.key === key && held.scanned <= head ? held : null;
+  const reusable =
+    held?.key === key && Date.now() - held.fullAt <= LOG_CACHE_MAX_AGE_MS ? held : null;
   const first = BigInt(deploymentBlock);
+  // Read before the scan: only blocks final when the scan started can be kept.
+  const stable = cache ? await stableBlock(provider, head) : 0n;
+  signal?.throwIfAborted();
   const fresh = await scanLogs(
     provider,
     filters,
@@ -270,15 +288,15 @@ export async function listOwnedNames(
   }
   // The cache takes the logs only after every ownership and transfer log has passed validation
   // and every block number is readable, so one bad answer cannot stay in it.
+  let pending: CachedScan | null = null;
   if (cache) {
     const all = [ownership, spellings, transfers];
     const blocks = all.map((logs) => logs.map(logBlock));
     if (blocks.every((list) => list.every((block) => block !== null))) {
-      const stable = await stableBlock(provider, head);
-      signal?.throwIfAborted();
       const scanned = reusable && reusable.scanned > stable ? reusable.scanned : stable;
-      cache.state = {
+      pending = {
         key,
+        fullAt: reusable ? reusable.fullAt : Date.now(),
         scanned: scanned < first ? first - 1n : scanned,
         logs: all.map((logs, index) =>
           logs.filter((_, at) => (blocks[index]?.[at] ?? scanned + 1n) <= scanned),
@@ -401,5 +419,14 @@ export async function listOwnedNames(
   }
   signal?.throwIfAborted();
   await assertNetwork(provider, config);
+  // Written last, and never over a higher boundary that a call sharing the cache stored first.
+  const current = cache?.state;
+  if (
+    cache &&
+    pending &&
+    !signal?.aborted &&
+    !(current?.key === key && current.scanned > pending.scanned)
+  )
+    cache.state = pending;
   return result.sort((a, b) => (a.name ?? a.node).localeCompare(b.name ?? b.node));
 }

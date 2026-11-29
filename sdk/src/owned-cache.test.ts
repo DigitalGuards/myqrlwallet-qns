@@ -1,7 +1,7 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { isRecord, quantity } from "./abi.js";
 import { parseNetworkConfig } from "./config.js";
-import { listOwnedNames, LOG_TAIL_BLOCKS, OwnedLogCache } from "./owned.js";
+import { listOwnedNames, LOG_CACHE_MAX_AGE_MS, LOG_TAIL_BLOCKS, OwnedLogCache } from "./owned.js";
 import { registrationName } from "./registration.js";
 import { ACCOUNT, config, MockChain } from "./__tests__/mockProvider.js";
 
@@ -13,6 +13,13 @@ class RangedChain extends MockChain {
   stamped = new Map<unknown, bigint>();
   getLogsCalls: { from: bigint; to: bigint }[] = [];
   failLogsAfter = Infinity;
+  /** Held by the next qrl_getLogs request until released. */
+  gate: Promise<void> | null = null;
+  /** Runs when a qrl_getBlockByNumber request arrives. */
+  onFinalized: (() => void) | null = null;
+  /** Calls to qrl_chainId beyond this many are refused. */
+  chainIdBudget = Infinity;
+  sequence: string[] = [];
   add(name: string, owner: string, block: bigint): void {
     this.seed(name, owner);
     const log = this.logs[this.logs.length - 1];
@@ -22,12 +29,17 @@ class RangedChain extends MockChain {
     return this.stamped.get(entry) ?? 20n;
   }
   override request(args: { method: string; params?: unknown[] }): Promise<unknown> {
+    if (args.method === "qrl_chainId") {
+      if (this.chainIdBudget-- <= 0) return Promise.reject(new Error("Select chain 1"));
+    }
     if (args.method === "qrl_blockNumber") {
       this.calls.push(args);
       return Promise.resolve(`0x${this.head.toString(16)}`);
     }
     if (args.method === "qrl_getBlockByNumber") {
       this.calls.push(args);
+      this.sequence.push("finalized");
+      this.onFinalized?.();
       if (this.finalizedLag === null) return Promise.reject(new Error("invalid block tag"));
       return Promise.resolve({ number: `0x${(this.head - this.finalizedLag).toString(16)}` });
     }
@@ -37,6 +49,10 @@ class RangedChain extends MockChain {
       const from = quantity(filter.fromBlock);
       const to = quantity(filter.toBlock);
       this.getLogsCalls.push({ from, to });
+      this.sequence.push("logs");
+      const gate = this.gate;
+      this.gate = null;
+      if (gate) return gate.then(() => this.request(args));
       if (this.getLogsCalls.length > this.failLogsAfter)
         return Promise.reject(new Error("node down"));
       if (to - from + 1n > this.rangeLimit)
@@ -182,7 +198,102 @@ describe("incremental owned-name scan", () => {
     expect(await names(chain, cache)).toHaveLength(1);
   });
 
-  it("counts requests for a first scan and 20 refreshes", async () => {
+  it("keeps the cache when the closing chain check fails", async () => {
+    const chain = new RangedChain();
+    chain.add("alice", ACCOUNT, 500n);
+    const cache = new OwnedLogCache();
+    await list(chain, cache);
+    const before = cache.state;
+    chain.head += 5n;
+    chain.chainIdBudget = 1;
+    await expect(list(chain, cache)).rejects.toThrow("Select chain");
+    expect(cache.state).toBe(before);
+  });
+
+  it("keeps the cache when an abort arrives during the finalized block read", async () => {
+    const chain = new RangedChain();
+    chain.add("alice", ACCOUNT, 500n);
+    const cache = new OwnedLogCache();
+    await list(chain, cache);
+    const before = cache.state;
+    chain.head += 5n;
+    const abort = new AbortController();
+    chain.onFinalized = () => abort.abort();
+    await expect(list(chain, cache, abort.signal)).rejects.toThrow();
+    expect(cache.state).toBe(before);
+  });
+
+  it("reads the finalized block before the scan", async () => {
+    const chain = new RangedChain();
+    chain.add("alice", ACCOUNT, 500n);
+    await list(chain, new OwnedLogCache());
+    expect(chain.sequence[0]).toBe("finalized");
+  });
+
+  it("clear() makes the next call read every block", async () => {
+    const chain = new RangedChain();
+    const cache = new OwnedLogCache();
+    await list(chain, cache);
+    cache.clear();
+    chain.getLogsCalls = [];
+    await list(chain, cache);
+    expect(chain.getLogsCalls[0]?.from).toBe(BigInt(config.deploymentBlock ?? 1));
+  });
+
+  it("reads everything again once the last full scan is older than the age limit", async () => {
+    vi.useFakeTimers();
+    try {
+      const chain = new RangedChain();
+      const cache = new OwnedLogCache();
+      await list(chain, cache);
+      chain.getLogsCalls = [];
+      vi.advanceTimersByTime(LOG_CACHE_MAX_AGE_MS - 1);
+      await list(chain, cache);
+      expect(chain.getLogsCalls[0]?.from).toBeGreaterThan(99_000n);
+      chain.getLogsCalls = [];
+      vi.advanceTimersByTime(2);
+      await list(chain, cache);
+      expect(chain.getLogsCalls[0]?.from).toBe(BigInt(config.deploymentBlock ?? 1));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps the cache and scans nothing when the node head is below the boundary", async () => {
+    const chain = new RangedChain();
+    chain.add("alice", ACCOUNT, 500n);
+    const cache = new OwnedLogCache();
+    await list(chain, cache);
+    const before = cache.state;
+    chain.head -= 1000n;
+    chain.getLogsCalls = [];
+    expect(await list(chain, cache)).toHaveLength(1);
+    expect(chain.getLogsCalls).toHaveLength(0);
+    expect(cache.state?.scanned).toBe(before?.scanned);
+  });
+
+  it("never replaces a higher boundary with a lower one when calls finish out of order", async () => {
+    const chain = new RangedChain();
+    const cache = new OwnedLogCache();
+    await list(chain, cache);
+    let release: () => void = () => undefined;
+    chain.gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    chain.head += 10n;
+    const slow = list(chain, cache);
+    await vi.waitFor(() => {
+      expect(chain.sequence.filter((step) => step === "logs").length).toBeGreaterThan(0);
+    });
+    chain.head += 500n;
+    await list(chain, cache);
+    const higher = cache.state?.scanned ?? 0n;
+    release();
+    await slow;
+    expect(cache.state?.scanned).toBe(higher);
+  });
+
+  it("counts every request for a first scan and 20 refreshes", async () => {
     const run = async (cache?: OwnedLogCache) => {
       const chain = new RangedChain();
       chain.add("alice", ACCOUNT, 500n);
@@ -191,11 +302,11 @@ describe("incremental owned-name scan", () => {
         chain.head += 1n;
         await list(chain, cache);
       }
-      return chain.calls.filter((call) => call.method === "qrl_getLogs").length;
+      return chain.calls.length;
     };
     const before = await run();
     const after = await run(new OwnedLogCache());
-    // Numbers measured at head 100,000 with a 2,000-block page: 50 pages of 3 filters per scan.
-    expect([before, after]).toEqual([3183, 210]);
+    // Every method, head 100,000, 2,000-block pages: 150 getLogs requests per full scan (3183 before and 210 after for getLogs alone).
+    expect([before, after]).toEqual([3309, 357]);
   });
 });
