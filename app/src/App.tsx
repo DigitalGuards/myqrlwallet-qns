@@ -520,6 +520,8 @@ export function App({
     operation.current = abort;
     const name = target.name;
     const account = wallet.account;
+    // The wallet checks a request's `from` against the account exactly as it reported it.
+    const signer = wallet.accountAsReported ?? account;
     const attemptId = crypto.randomUUID();
     const scope: ClaimScope = {
       name,
@@ -542,7 +544,7 @@ export function App({
         config,
         provider,
         wallet: wallet.provider,
-        account,
+        account: signer,
         transport: wallet.transport,
         primary: makePrimary,
         plan,
@@ -905,7 +907,7 @@ export function App({
         <Row label="Wallet">{wallet.account ? "Connected" : wallet.status}</Row>
         {wallet.account && (
           <Row label="Account" mono>
-            {wallet.account}
+            {wallet.accountAsReported ?? wallet.account}
           </Row>
         )}
       </dl>

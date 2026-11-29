@@ -2,7 +2,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { MockChain } from "../../sdk/src/__tests__/mockProvider";
 import { ACCOUNT, config, OTHER } from "../../sdk/src/__tests__/mockProvider";
 import { TestWallet } from "./__tests__/mockWallet";
+import { qip55AddressFromBytes } from "@qrlwallet/connect";
 import { extensionAnnouncement, WalletController } from "./wallet";
+
+/** A QIP-55 mixed-case account, as the wallet reports it. */
+const MIXED = qip55AddressFromBytes(new Uint8Array(64).map((_, index) => (index * 37 + 11) & 255));
+const MIXED_CANONICAL = `Q${MIXED.slice(1).toLowerCase()}`;
 
 beforeEach(() => {
   localStorage.clear();
@@ -148,6 +153,52 @@ describe("wallet discovery and sessions", () => {
     expect(controller.getSnapshot().lateTransaction).toBeNull();
     relay.emit("late_response", { method: "qrl_sendTransaction", error: { code: 4001 } });
     expect(controller.getSnapshot().lateTransaction).toBeNull();
+    stop();
+  });
+});
+
+describe("the account in the form the wallet reported", () => {
+  it("is a real mixed-case fixture", () => {
+    expect(MIXED).not.toBe(MIXED_CANONICAL);
+  });
+  it("keeps the extension's string next to the lower-case form", async () => {
+    const extension = new TestWallet();
+    extension.accounts = [MIXED];
+    const controller = new WalletController(config);
+    await controller.connectExtension({
+      id: "com.qrlwallet.extension",
+      name: "MyQRLWallet Extension",
+      provider: extension,
+    });
+    expect(controller.getSnapshot().account).toBe(MIXED_CANONICAL);
+    expect(controller.getSnapshot().accountAsReported).toBe(MIXED);
+    extension.emit("accountsChanged", [OTHER]);
+    expect(controller.getSnapshot().accountAsReported).toBe(OTHER);
+    extension.emit("accountsChanged", []);
+    expect(controller.getSnapshot().accountAsReported).toBeNull();
+    await controller.disconnect();
+  });
+  it("keeps the paired wallet's string through authorization and account events", async () => {
+    const relay = new TestWallet();
+    relay.accounts = [MIXED];
+    const controller = new WalletController(config, () => relay);
+    const stop = controller.start();
+    await controller.pair();
+    relay.stored = true;
+    relay.connected = true;
+    relay.emit("connect");
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(controller.getSnapshot().account).toBe(MIXED_CANONICAL);
+    expect(controller.getSnapshot().accountAsReported).toBe(MIXED);
+    relay.emit("accountsChanged", [OTHER]);
+    expect(controller.getSnapshot().accountAsReported).toBe(OTHER);
+    relay.emit("accountsChanged", [MIXED]);
+    expect(controller.getSnapshot().accountAsReported).toBe(MIXED);
+    relay.emit("disconnect");
+    expect(controller.getSnapshot().accountAsReported).toBe(MIXED);
+    await controller.disconnect();
+    expect(controller.getSnapshot().accountAsReported).toBeNull();
     stop();
   });
 });
