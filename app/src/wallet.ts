@@ -1,5 +1,11 @@
 // Extension sessions and relay connections follow myqrlwallet-connect.
-import { isCurrentQrlAddress, QRLConnect, type QRLConnectOptions } from "@qrlwallet/connect";
+import {
+  attemptWalletRedirect,
+  isCurrentQrlAddress,
+  isMobileBrowser,
+  QRLConnect,
+  type QRLConnectOptions,
+} from "@qrlwallet/connect";
 import { canonicalAddress, type NetworkConfig, type RpcProvider } from "@qns/sdk";
 import { errorMessage, isRecord } from "./rpc";
 import {
@@ -176,6 +182,20 @@ export function extensionAnnouncement(value: unknown): WalletChoice | null {
   };
 }
 
+/**
+ * How a pairing reaches the wallet app when this page runs on the phone that holds it.
+ * A phone cannot scan a code on its own screen, so the pairing link is opened on the device.
+ */
+export interface PhoneHandoff {
+  isPhone(): boolean;
+  /** Resolves true when something on the device took the link. */
+  open(uri: string): Promise<boolean>;
+}
+const devicePhoneHandoff: PhoneHandoff = {
+  isPhone: isMobileBrowser,
+  open: (uri) => attemptWalletRedirect(uri),
+};
+
 export class WalletController {
   private state: WalletState = {
     choices: [],
@@ -215,6 +235,7 @@ export class WalletController {
   constructor(
     private config: NetworkConfig,
     private relayFactory = createRelay,
+    private phone: PhoneHandoff = devicePhoneHandoff,
   ) {
     this.storageKey = `qns:wallet:${config.chainId}:${config.contracts.QNSRegistry ?? "pending"}`;
   }
@@ -637,6 +658,13 @@ export class WalletController {
       if (generation !== this.generation) return;
       this.remember("relay");
       this.update({ uri, status: "Waiting for wallet", busy: false });
+      // Only pair() opens the wallet app, and only a tap calls pair(): the wallet option and
+      // the dialog's New connection. The link goes out in the same turn the code arrives, so
+      // the tap still counts for the browser. The dialog stays open as the way in when
+      // nothing on the phone takes the link. While the code is prepared the page is busy, so
+      // no other choice can take this pairing's place; a page that was left returned above.
+      if (this.phone.isPhone() && uri.startsWith("qrlconnect:"))
+        void this.phone.open(uri).catch(() => false);
       if (relay.isConnected()) this.authorizeRelay();
     } catch (error) {
       if (generation === this.generation) {
