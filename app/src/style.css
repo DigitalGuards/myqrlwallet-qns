@@ -6,6 +6,7 @@
 @source not "./connect-ui-styles.test.ts";
 @source not "./Hero.test.tsx";
 @source not "./App.dotqrl.test.tsx";
+@source not "./App.dotqrl-field.test.tsx";
 
 @theme {
   --font-sans: "Instrument Sans Variable", system-ui, sans-serif;

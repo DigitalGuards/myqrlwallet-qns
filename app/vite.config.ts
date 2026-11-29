@@ -4,7 +4,8 @@ import { defineConfig, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import { parseNetworkConfig } from "@qns/sdk";
-import { siteFromEnv, type SiteIdentity } from "./src/site";
+import type { SiteIdentity } from "./src/site";
+import { resolveSiteFromEnv } from "./src/site-env";
 
 function networkConfig(): Plugin {
   const path = resolve(
@@ -99,8 +100,8 @@ function siteHtml(site: SiteIdentity): Plugin {
   };
 }
 
-export default defineConfig(() => {
-  const site = siteFromEnv(process.env);
+export default defineConfig(({ mode }) => {
+  const site = resolveSiteFromEnv(mode, import.meta.dirname);
   const publicDir: string | false = site.dedicated
     ? resolve(import.meta.dirname, "public-dotqrl")
     : false;

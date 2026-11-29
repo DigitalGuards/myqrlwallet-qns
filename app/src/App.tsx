@@ -220,6 +220,21 @@ export function App({
   const [walletError, setWalletError] = useState<string | null>(null);
   const [walletReady, setWalletReady] = useState(false);
   const [input, setInput] = useState("");
+  /**
+   * Every path that puts a name into the field comes through here. The dedicated site draws
+   * a fixed .qrl suffix next to the field, so the field holds the label alone, trimmed: what
+   * the figure shows is exactly what the search looks up.
+   */
+  const setName = (value: string) => {
+    setInput(
+      site.dedicated
+        ? value
+            .trim()
+            .replace(/\.qrl$/i, "")
+            .trim()
+        : value,
+    );
+  };
   const { search, searching, searchError, readErrorName, refreshName, getSelection } = useNameState(
     config,
     provider,
@@ -562,7 +577,7 @@ export function App({
   async function continueName(name: string | null, makePrimary: boolean): Promise<void> {
     if (!name || claimLock.current || pending || checkingPending) return;
     const revision = controller.getSnapshot().revision;
-    setInput(name);
+    setName(name);
     setPrimary(makePrimary);
     setFlow(null);
     setUpdateState(null);
@@ -590,7 +605,7 @@ export function App({
       pendingRef.current.trackedHash === saved.trackedHash;
     setCheckingPending(true);
     setClaimError(null);
-    setInput(saved.name);
+    setName(saved.name);
     let result: RecoveryCheck | null = null;
     const trackedChecks = new Map<string, RecoveryCheck>();
     let records: RecoveryRecords | null = null;
@@ -717,7 +732,7 @@ export function App({
     setPending(null);
     setUpdateState(null);
     void refreshName(pending.name);
-    setInput(pending.name);
+    setName(pending.name);
     claimMessage(
       claimScope(pending),
       "Pending state discarded. Name availability is being checked before continuing.",
@@ -837,30 +852,13 @@ export function App({
     </>
   );
 
-  const connectionBody = (
+  const walletNeedsAttention =
+    Boolean(wallet.error) ||
+    Boolean(walletError) ||
+    (wallet.transport === "extension" && !wallet.account && !wallet.busy);
+  /** Wallet failures and the controls that recover from them. */
+  const walletProblems = (
     <>
-      <dl>
-        <Row label="Network">
-          {site.networkLabels[config.network] ??
-            (config.network === "qrl2-kurtosis-local" ? "Local QRL devnet" : config.network)}
-          {site.operator && (
-            <>
-              <br />
-              <span className="muted">{site.operator}</span>
-            </>
-          )}
-        </Row>
-        <Row label="Chain ID">{config.chainId}</Row>
-        <Row label="QNS">
-          {!deployed ? "Deployment pending" : network.ready ? "Ready" : "Checking deployment"}
-        </Row>
-        <Row label="Wallet">{wallet.account ? "Connected" : wallet.status}</Row>
-        {wallet.account && (
-          <Row label="Account" mono>
-            {wallet.account}
-          </Row>
-        )}
-      </dl>
       {wallet.transport === "extension" && !wallet.account && !wallet.busy && (
         <button
           className="text-button"
@@ -887,6 +885,33 @@ export function App({
       )}
     </>
   );
+  const connectionBody = (
+    <>
+      <dl>
+        <Row label="Network">
+          {site.networkLabels[config.network] ??
+            (config.network === "qrl2-kurtosis-local" ? "Local QRL devnet" : config.network)}
+          {site.operator && (
+            <>
+              <br />
+              <span className="muted">{site.operator}</span>
+            </>
+          )}
+        </Row>
+        <Row label="Chain ID">{config.chainId}</Row>
+        <Row label="QNS">
+          {!deployed ? "Deployment pending" : network.ready ? "Ready" : "Checking deployment"}
+        </Row>
+        <Row label="Wallet">{wallet.account ? "Connected" : wallet.status}</Row>
+        {wallet.account && (
+          <Row label="Account" mono>
+            {wallet.account}
+          </Row>
+        )}
+      </dl>
+      {!site.dedicated && walletProblems}
+    </>
+  );
   const connection = (
     <section className="context-panel">
       <h2>Your connection</h2>
@@ -905,7 +930,7 @@ export function App({
       disabled={claiming}
       onChange={(event) => {
         // The dedicated site shows a fixed .qrl suffix next to the field.
-        setInput(site.dedicated ? event.target.value.replace(/\.qrl$/i, "") : event.target.value);
+        setName(event.target.value);
         void refreshName(null);
         setFlow(null);
         setUpdateState(null);
@@ -949,6 +974,9 @@ export function App({
               : "Connect wallet"}
         </button>
       </header>
+      {site.dedicated && walletNeedsAttention && (
+        <div className="wallet-notice">{walletProblems}</div>
+      )}
       <main id="main" className={site.dedicated ? "page hero" : "page"}>
         <div className="intro">
           <p className="eyebrow">QRL NAME SERVICE</p>
@@ -981,9 +1009,9 @@ export function App({
                 <h2 id="register-title">Find your .qrl name</h2>
                 <p>Use letters, numbers and hyphens.</p>
               </div>
-              {deployed &&
-                (Boolean(showProgress) || !search || !wallet.account) &&
-                !(site.dedicated && !search && !showProgress) && <ClaimSummary {...progress} />}
+              {deployed && (Boolean(showProgress) || !search || !wallet.account) && (
+                <ClaimSummary {...progress} quiet={site.dedicated && !search && !showProgress} />
+              )}
               {!deployed && (
                 <Message>
                   QNS deployment is pending on this network. Search and registration will open when

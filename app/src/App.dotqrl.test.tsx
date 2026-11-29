@@ -114,8 +114,10 @@ it("puts the connection details in About and words the result rows", async () =>
   expect(about.getByRole("heading", { name: "Network" })).toBeDefined();
   expect(about.getByText("Chain ID")).toBeDefined();
   expect(about.getByText("QRL 2.0 test network")).toBeDefined();
-  // No name has been searched yet, so no steps line sits above the field.
-  expect(screen.queryByText(/Search for a name to see the steps/)).toBeNull();
+  // No name has been searched yet, so the steps line stays in the page but out of sight.
+  expect(screen.getByText(/Search for a name to see the steps/).classList.contains("quiet")).toBe(
+    true,
+  );
   await act(() =>
     controller.connectExtension({
       id: "com.qrlwallet.extension",

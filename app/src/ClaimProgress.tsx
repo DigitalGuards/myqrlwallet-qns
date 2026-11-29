@@ -228,9 +228,9 @@ function progressFor({
   return { steps, progress, current, ready, summary };
 }
 
-export function ClaimSummary(props: ClaimProgressProps) {
+export function ClaimSummary(props: ClaimProgressProps & { quiet?: boolean }) {
   return (
-    <p className="claim-summary" role="status">
+    <p className={props.quiet ? "claim-summary quiet" : "claim-summary"} role="status">
       {progressFor(props).summary}
     </p>
   );

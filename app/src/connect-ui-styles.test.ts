@@ -15,19 +15,35 @@ import { defineQrlPairingModal, QrlPairingModal } from "@qrlwallet/connect-ui";
 const note = readFileSync(resolve(import.meta.dirname, "../deploy/dotqrl.com.headers.md"), "utf8");
 const pinned = connectUi.version;
 
-function injectedStyleHash(element: HTMLElement): string {
-  const css = element.shadowRoot?.querySelector("style")?.textContent;
-  if (!css) throw new Error("The component injects no style element");
-  return `sha256-${createHash("sha256").update(css, "utf8").digest("base64")}`;
+/** The hash of every inline style element in the element's shadow root. */
+function styleHashes(element: HTMLElement): string[] {
+  return [...(element.shadowRoot?.querySelectorAll("style") ?? [])].map(
+    (style) =>
+      `sha256-${createHash("sha256")
+        .update(style.textContent ?? "", "utf8")
+        .digest("base64")}`,
+  );
 }
 
-it("lists the hash of every stylesheet connect-ui injects", () => {
+it("lists the hash of every stylesheet connect-ui injects", async () => {
   defineQrlApprovalHint();
   defineQrlPairingModal();
-  const hashes = [new QrlApprovalHint(), new QrlPairingModal()].map(injectedStyleHash);
-  for (const hash of hashes) expect(note, hash).toContain(`'${hash}'`);
+  const hint = new QrlApprovalHint();
+  const modal = new QrlPairingModal();
+  // Attached and opened, so styles added on connect or on open are counted too.
+  document.body.append(hint, modal);
+  hint.wallet = { name: "Example", icon: null, kind: "paired" };
+  hint.pending = true;
+  modal.setAttribute("uri", "qrlconnect://?q=fixture");
+  modal.setAttribute("status", "Waiting for wallet");
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  const found = [...styleHashes(hint), ...styleHashes(modal)];
+  expect(found.length).toBeGreaterThanOrEqual(2);
+  for (const hash of found) expect(note, hash).toContain(`'${hash}'`);
   const listed = [...note.matchAll(/'(sha256-[A-Za-z0-9+/=]+)'/g)].map((match) => match[1]);
-  expect(new Set(listed)).toEqual(new Set(hashes));
+  expect(new Set(listed)).toEqual(new Set(found));
+  hint.remove();
+  modal.remove();
 });
 
 it("names the connect-ui version the hashes belong to", () => {

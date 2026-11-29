@@ -3,11 +3,14 @@ import { registrationName } from "@qns/sdk";
 /** The label shown in the hero figure and in the examples. */
 export const EXAMPLE_LABEL = "alice";
 
-/** What the visitor typed when it is a valid label, otherwise the example label. */
+/**
+ * What the visitor typed when it is a valid label, otherwise the example label. The field
+ * value is already trimmed (see setName in App), so no second normalisation happens here.
+ */
 export function figureLabel(input: string): string {
-  if (input.trim() === "") return EXAMPLE_LABEL;
+  if (input === "") return EXAMPLE_LABEL;
   try {
-    return registrationName(input.trim()).label;
+    return registrationName(input).label;
   } catch {
     return EXAMPLE_LABEL;
   }

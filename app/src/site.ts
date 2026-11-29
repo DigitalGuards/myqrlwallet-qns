@@ -196,13 +196,9 @@ function pick<T extends string>(
 
 const LONGEST_LINE = 240;
 const LONGEST_LABEL = 40;
-function hasControl(value: string): boolean {
-  for (let i = 0; i < value.length; i++) {
-    const code = value.charCodeAt(i);
-    if (code < 32 || code === 127) return true;
-  }
-  return false;
-}
+const LONGEST_URL = 200;
+/** Control and format characters (bidi overrides, isolates, zero-width) and line separators. */
+const INVISIBLE = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u;
 
 /** A one-line plain text value. Empty means absent. */
 function text(name: string, value: string | undefined, longest: number): string | undefined {
@@ -210,7 +206,7 @@ function text(name: string, value: string | undefined, longest: number): string 
   if (trimmed === "") return undefined;
   if (trimmed.length > longest)
     throw new Error(`${name} is longer than ${String(longest)} characters`);
-  if (hasControl(trimmed)) throw new Error(`${name} must be plain text on one line`);
+  if (INVISIBLE.test(trimmed)) throw new Error(`${name} must be plain text on one line`);
   return trimmed;
 }
 
@@ -223,9 +219,11 @@ function link(name: string, value: string | undefined): SiteLink | undefined {
   const label = text(`${name} label`, trimmed.slice(0, cut), LONGEST_LABEL);
   if (label === undefined || /[<>]/.test(label))
     throw new Error(`${name} label must be plain text`);
+  const target = text(`${name} URL`, trimmed.slice(cut + 1), LONGEST_URL);
+  if (target === undefined) throw new Error(`${name} must end in an https URL`);
   let url: URL;
   try {
-    url = new URL(trimmed.slice(cut + 1).trim());
+    url = new URL(target);
   } catch {
     throw new Error(`${name} must end in an https URL`);
   }

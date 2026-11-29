@@ -6,8 +6,10 @@ import { build } from "vite";
 import { afterAll, describe, expect, it } from "vitest";
 
 /**
- * Builds the app for a site and returns the text of every page asset. A build must carry only
- * its own site: the other site's hosts, titles and links stay out of the bundle.
+ * Builds the app for a site and returns the text of every page asset. What it checks: a build
+ * carries only its own site's identity data (hosts, titles, labels, links), because the identity
+ * is injected as one constant. It does not check the components: the layouts of both sites are in
+ * both bundles until the old page is retired (see "Site builds" in the README).
  */
 const appDir = resolve(import.meta.dirname, "..");
 const outputs: string[] = [];
@@ -49,24 +51,48 @@ async function bundleOf(env: Record<string, string>): Promise<string> {
 
 const SLOW = 120_000;
 
-describe("a build carries only its own site", () => {
+describe("a build carries only its own site's identity data", () => {
   it(
-    "keeps the names site out of a dotqrl build",
+    "keeps the names identity out of a dotqrl build",
     async () => {
       const text = await bundleOf({ VITE_SITE: "dotqrl" });
-      expect(text).toContain("https://dotqrl.com/");
-      for (const other of ["myqrlwallet.com/img", "| MyQRLWallet", "zondscan.com"])
+      for (const own of [
+        "https://dotqrl.com/",
+        "Operated by DigitalGuards",
+        "Free on the test network",
+      ])
+        expect(text, own).toContain(own);
+      for (const other of [
+        "myqrlwallet.com/img",
+        "| MyQRLWallet",
+        "zondscan.com",
+        "https://myqrlwallet.com/names/",
+        "MyQRLWallet Testnet v3",
+        "Registration price",
+      ])
         expect(text, other).not.toContain(other);
     },
     SLOW,
   );
 
   it(
-    "keeps the dotqrl site out of a names build",
+    "keeps the dotqrl identity out of a names build",
     async () => {
       const text = await bundleOf({ VITE_SITE: "names" });
-      expect(text).toContain("https://myqrlwallet.com/names/");
-      expect(text).not.toContain("dotqrl.com");
+      for (const own of [
+        "https://myqrlwallet.com/names/",
+        "MyQRLWallet Testnet v3",
+        "Registration price",
+        "zondscan.com/tx/",
+      ])
+        expect(text, own).toContain(own);
+      for (const other of [
+        "dotqrl.com",
+        "Operated by DigitalGuards",
+        "Free on the test network",
+        "shorscan.com/tx/",
+      ])
+        expect(text, other).not.toContain(other);
     },
     SLOW,
   );

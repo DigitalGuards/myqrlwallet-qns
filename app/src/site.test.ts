@@ -113,6 +113,31 @@ describe("site identity", () => {
       );
   });
 
+  it("rejects invisible, reordering and separator characters in every override", () => {
+    const dotqrl = { VITE_SITE: "dotqrl" };
+    for (const bad of ["\u202e", "\u2066", "\u200b", "\u2028", "\u2029", "\u0085", "\ufeff"]) {
+      for (const key of ["VITE_PARTNER_LINE", "VITE_MAINNET_LINE", "VITE_HERO_LINE"])
+        expect(() => siteFromEnv({ ...dotqrl, [key]: `a${bad}b` }), `${key} ${bad}`).toThrow(key);
+      expect(() =>
+        siteFromEnv({ ...dotqrl, VITE_PARTNER_LINK: `La${bad}bel|https://example.org/` }),
+      ).toThrow("VITE_PARTNER_LINK");
+      expect(() =>
+        siteFromEnv({ ...dotqrl, VITE_PARTNER_LINK: `Label|https://exa${bad}mple.org/` }),
+      ).toThrow("VITE_PARTNER_LINK");
+    }
+  });
+
+  it("caps the link address", () => {
+    const dotqrl = { VITE_SITE: "dotqrl" };
+    const path = (length: number) => `https://example.org/${"a".repeat(length - 20)}`;
+    expect(
+      siteFromEnv({ ...dotqrl, VITE_PARTNER_LINK: `Label|${path(200)}` }).links.footer,
+    ).toHaveLength(4);
+    expect(() => siteFromEnv({ ...dotqrl, VITE_PARTNER_LINK: `Label|${path(201)}` })).toThrow(
+      "VITE_PARTNER_LINK",
+    );
+  });
+
   it("keeps the site data to plain data", () => {
     const site = resolveSite("dotqrl", {
       partnerLink: { label: "Example Org", href: "https://example.org/" },
@@ -162,19 +187,41 @@ describe("look", () => {
     ["muted", "hover"],
     ["muted", "field"],
   ];
-  it.each([
-    ["light", light],
-    ["dark", dark],
-  ])("keeps %s text at 4.5:1 or better", (_scheme, block) => {
+  /** Marks the eye needs to find: the focus ring, the current claim step, a checked box, field borders. */
+  const marks: [string, string][] = [
+    ["focus", "bg"],
+    ["focus", "field"],
+    ["focus", "hover"],
+    ["line", "bg"],
+    ["line", "field"],
+  ];
+  const check = (block: string, list: [string, string][], least: number) => {
     const merged = { ...tokens(light), ...tokens(block) };
-    for (const [foreground, background] of pairs) {
+    for (const [foreground, background] of list) {
       const fg = merged[foreground];
       const bg = merged[background];
       expect(fg, foreground).toBeDefined();
       expect(bg, background).toBeDefined();
       expect(contrast(fg ?? "", bg ?? ""), `${foreground} on ${background}`).toBeGreaterThanOrEqual(
-        4.5,
+        least,
       );
     }
+  };
+  it.each([
+    ["light", light],
+    ["dark", dark],
+  ])("keeps %s text at 4.5:1 or better", (_scheme, block) => {
+    check(block, pairs, 4.5);
+  });
+  it.each([
+    ["light", light],
+    ["dark", dark],
+  ])("keeps %s non-text marks at 3:1 or better", (_scheme, block) => {
+    check(block, marks, 3);
+  });
+  it("draws the current step and the checked box in the focus colour", () => {
+    const structure = readFileSync(resolve(import.meta.dirname, "styles/dotqrl.css"), "utf8");
+    expect(structure).toMatch(/aria-current="step"\][^}]*border-left-color: var\(--q-focus\)/);
+    expect(structure).toMatch(/type="checkbox"\] \{\s*accent-color: var\(--q-focus\)/);
   });
 });
