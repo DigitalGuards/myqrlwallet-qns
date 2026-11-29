@@ -128,24 +128,38 @@ it("retains relay state during Disconnect and clears it after successful teardow
   expect(localStorage.getItem(storageKey)).toBeNull();
 });
 
-it("keeps failed pairing cleanup retryable and retains storage until teardown succeeds", async () => {
+it("recovers a failed pairing on a fresh attempt even when the old channel cannot be retired", async () => {
   const { relay, controller } = setup();
-  const previousChoice = "com.qrlwallet.extension";
-  localStorage.setItem(storageKey, previousChoice);
+  localStorage.setItem(storageKey, "com.qrlwallet.extension");
   stops.push(controller.start());
   vi.spyOn(relay, "getConnectionURI").mockRejectedValueOnce(new Error("Pairing failed"));
   const teardown = vi
     .spyOn(relay, "disconnect")
     .mockRejectedValueOnce(new Error("Unable to retire the relay channel"));
   await controller.pair();
+  expect(teardown).toHaveBeenCalledTimes(1);
   expect(controller.getSnapshot()).toMatchObject({
-    error: "Unable to retire the relay channel",
+    uri: relay.uri + "-fresh",
+    status: "Waiting for wallet",
+    error: null,
+    busy: false,
+  });
+  expect(localStorage.getItem(storageKey)).toBe("relay");
+});
+
+it("reports a pairing that fails twice and keeps Connect wallet usable", async () => {
+  const { relay, controller } = setup();
+  localStorage.setItem(storageKey, "com.qrlwallet.extension");
+  stops.push(controller.start());
+  vi.spyOn(relay, "getConnectionURI").mockRejectedValueOnce(new Error("Pairing failed"));
+  vi.spyOn(relay, "newConnection").mockRejectedValueOnce(new Error("Pairing failed again"));
+  await controller.pair();
+  expect(controller.getSnapshot()).toMatchObject({
+    error: "Pairing failed again",
     busy: false,
     uri: null,
+    status: "Disconnected",
   });
-  expect(localStorage.getItem(storageKey)).toBe(previousChoice);
-  await controller.disconnect();
-  expect(teardown).toHaveBeenCalledTimes(2);
   expect(localStorage.getItem(storageKey)).toBeNull();
   await controller.pair();
   expect(controller.getSnapshot()).toMatchObject({ uri: relay.uri, error: null, busy: false });

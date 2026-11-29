@@ -76,6 +76,18 @@ export function requireAccount(value: unknown): string {
   return canonicalAddress(value[0]);
 }
 
+/**
+ * The account exactly as the wallet reported it (QIP-55 mixed case). The relay SDK compares a
+ * request's `from` with this string exactly, so requests carry it unchanged. The lower-case form
+ * from requireAccount is for comparisons, storage keys and chain reads.
+ */
+export function reportedAccount(value: unknown): string {
+  requireAccount(value);
+  const first: unknown = Array.isArray(value) ? value[0] : undefined;
+  if (typeof first !== "string") throw new Error("Select one QRL 2.0 account in your wallet");
+  return first;
+}
+
 export interface WalletChoice {
   id: string;
   name: string;
@@ -83,7 +95,10 @@ export interface WalletChoice {
 }
 export interface WalletState {
   choices: WalletChoice[];
+  /** Lower-case canonical form, for comparisons, storage keys and chain reads. */
   account: string | null;
+  /** The account as the wallet reported it; wallet requests and the page show this form. */
+  accountAsReported: string | null;
   provider: WalletProvider | null;
   transport: "extension" | "relay" | null;
   uri: string | null;
@@ -92,6 +107,23 @@ export interface WalletState {
   busy: boolean;
   revision: number;
   lateTransaction: { id: string | number; hash: string | null; rejected: boolean } | null;
+}
+
+/** How long a pairing may take to prepare before it counts as stalled. */
+const PAIRING_PREPARE_MS = 20_000;
+
+function withinPairingTime<T>(work: Promise<T>): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  return Promise.race([
+    work,
+    new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        reject(new Error("The connection did not start in time."));
+      }, PAIRING_PREPARE_MS);
+    }),
+  ]).finally(() => {
+    clearTimeout(timer);
+  });
 }
 
 const extensionProviders = new WeakMap<object, WalletProvider>();
@@ -165,6 +197,7 @@ export class WalletController {
   private state: WalletState = {
     choices: [],
     account: null,
+    accountAsReported: null,
     provider: null,
     transport: null,
     uri: null,
@@ -216,7 +249,13 @@ export class WalletController {
     };
   };
   private update(patch: Partial<WalletState>): void {
-    this.state = { ...this.state, ...patch };
+    // A patch that sets the account without the reported form clears or mirrors it, so the two
+    // never disagree.
+    const next =
+      patch.account !== undefined && patch.accountAsReported === undefined
+        ? { ...patch, accountAsReported: patch.account }
+        : patch;
+    this.state = { ...this.state, ...next };
     for (const listener of this.listeners) listener();
   }
   private remembered(): string | null {
@@ -309,7 +348,7 @@ export class WalletController {
         )
           return;
         const id = value.id;
-        // Connect 5.0.2 exposes late IDs without an outgoing-ID hook. Unbound responses
+        // Connect 5.2.1 exposes late IDs without an outgoing-ID hook. Unbound responses
         // require explicit transaction lookup or name-state recovery.
         if (id !== this.expectedLateResponse) return;
         if (typeof value.result === "string" && /^0x[0-9a-fA-F]{64}$/.test(value.result)) {
@@ -354,6 +393,7 @@ export class WalletController {
       this.update({
         lateTransaction: null,
         account,
+        accountAsReported: reportedAccount(accounts),
         provider,
         transport,
         uri: null,
@@ -386,6 +426,7 @@ export class WalletController {
         this.remember("relay");
         this.update({
           account,
+          accountAsReported: reportedAccount(accounts),
           provider: relay,
           transport: "relay",
           uri: null,
@@ -411,6 +452,7 @@ export class WalletController {
     else this.remember(null);
 
     let account: string | null = null;
+    let accountAsReported: string | null = null;
     let status = "Disconnected";
     let error = state.error?.message ?? null;
     if (state.status === "pending") status = `Unlock and approve in ${choice.name}`;
@@ -420,6 +462,7 @@ export class WalletController {
     else if (state.status === "connected") {
       try {
         account = requireAccount(state.accounts);
+        accountAsReported = reportedAccount(state.accounts);
         status = "Connected";
       } catch (cause) {
         status = errorMessage(cause);
@@ -436,6 +479,7 @@ export class WalletController {
     this.extensionChainId = state.chainId;
     this.update({
       account,
+      accountAsReported,
       provider,
       transport: active ? "extension" : null,
       uri: null,
@@ -588,15 +632,20 @@ export class WalletController {
       }
     }
   }
+  /**
+   * Starts a pairing. A stored session the relay no longer accepts must not block it: when the
+   * attempt fails or stalls, the relay and its stored session are discarded and the attempt runs
+   * once more on a fresh relay, so one click on "Connect wallet" always leads somewhere.
+   */
   async pair(fresh = false): Promise<void> {
     if (this.state.busy && this.mode !== "extension") return;
     this.clear();
     this.mode = "relay";
     const generation = this.generation;
     this.update({ busy: true, error: null, status: "Preparing connection" });
+    // Extension selection may still be retiring this relay's previous channel. A failure there is
+    // reported as it is and keeps its retry path.
     try {
-      const relay = this.getRelay();
-      // Extension selection may still be retiring this relay's previous channel.
       const retirement = this.relayRetirement;
       if (retirement) {
         try {
@@ -606,16 +655,57 @@ export class WalletController {
         }
         if (generation !== this.generation) return;
       }
-      const uri = fresh ? await relay.newConnection() : await relay.getConnectionURI();
-      if (generation !== this.generation) return;
-      this.remember("relay");
-      this.update({ uri, status: "Waiting for wallet", busy: false });
-      if (relay.isConnected()) this.authorizeRelay();
     } catch (error) {
       if (generation === this.generation) {
         this.update({ error: errorMessage(error), busy: false });
         await this.disconnect();
       }
+      return;
+    }
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        const relay = this.getRelay();
+        const uri = await withinPairingTime(
+          fresh || attempt > 0 ? relay.newConnection() : relay.getConnectionURI(),
+        );
+        if (generation !== this.generation) return;
+        this.remember("relay");
+        this.update({ uri, status: "Waiting for wallet", busy: false });
+        if (relay.isConnected()) this.authorizeRelay();
+        return;
+      } catch (error) {
+        if (generation !== this.generation) return;
+        await this.discardRelay();
+        if (generation !== this.generation) return;
+        if (attempt > 0) {
+          this.remember(null);
+          this.clear();
+          this.update({ error: errorMessage(error) });
+          return;
+        }
+        this.update({ status: "Preparing connection" });
+      }
+    }
+  }
+  /** Drops the relay object and its stored session, whatever state either is in. */
+  private async discardRelay(): Promise<void> {
+    const relay = this.relay;
+    for (const remove of this.relaySubscriptions) remove();
+    this.relaySubscriptions = [];
+    this.relay = null;
+    this.relayRetirement = null;
+    if (relay) {
+      try {
+        await withinPairingTime(relay.disconnect());
+      } catch {
+        // A relay that cannot retire its channel is dropped all the same.
+      }
+    }
+    try {
+      localStorage.removeItem(`${this.storageKey}:session`);
+      localStorage.removeItem(`${this.storageKey}:session:inflight`);
+    } catch {
+      // Pairing also works without persistent storage.
     }
   }
   async reconnect(): Promise<void> {

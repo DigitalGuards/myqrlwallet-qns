@@ -26,8 +26,8 @@
     "@fontsource-variable/sora": "^5.2.8",
     "@fontsource-variable/source-sans-3": "^5.3.1",
     "@qns/sdk": "file:../sdk",
-    "@qrlwallet/connect": "5.0.2",
-    "@qrlwallet/connect-ui": "0.6.0",
+    "@qrlwallet/connect": "5.2.1",
+    "@qrlwallet/connect-ui": "0.6.1",
     "react": "19.2.7",
     "react-dom": "19.2.7"
   },

@@ -220,6 +220,32 @@ describe("claim flow", () => {
     expect(provider.sent[0]).toMatchObject({ gas: "0x1d4c0", value: "0x0" });
     expect(provider.primary).toBe("alice.qrl");
   });
+  it.each(["extension", "relay"] as const)(
+    "sends `from` exactly as the %s wallet reported the account",
+    async (transport) => {
+      const { options, provider } = setup();
+      const mixed = `Q${"aB".repeat(64)}`;
+      provider.accounts = [mixed];
+      await registerName("alice", { ...options, account: mixed, transport });
+      expect(provider.sent).toHaveLength(4);
+      for (const tx of provider.sent) expect(tx.from).toBe(mixed);
+    },
+  );
+  it("stops a relay request before the approval update when only the canonical form is known", async () => {
+    const { options, provider, updates } = setup();
+    provider.accounts = [`Q${"aB".repeat(64)}`];
+    await expect(
+      registerName("alice", { ...options, account: ACCOUNT, transport: "relay" }),
+    ).rejects.toThrow("Wallet account changed");
+    const mixed = `Q${"aB".repeat(64)}`;
+    const canonical = `Q${"ab".repeat(64)}`;
+    await expect(
+      registerName("alice", { ...options, account: canonical, transport: "relay" }),
+    ).rejects.toThrow("different form");
+    expect(provider.sent).toHaveLength(0);
+    expect(updates.some((update) => update.status === "approval")).toBe(false);
+    expect(mixed).not.toBe(canonical);
+  });
   it("stops after rejection, then resumes the owner's remaining setup", async () => {
     const { options, provider, updates } = setup();
     provider.rejectSend = 2;

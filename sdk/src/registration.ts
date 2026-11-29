@@ -511,6 +511,13 @@ export async function waitForReceipt(
   throw new PendingTransactionError(hash);
 }
 
+/** The account as the caller got it from the wallet when it is a Q-address; otherwise canonical. */
+function walletAccount(account: string, canonical: string): string {
+  return /^Q[0-9a-fA-F]{128}$/.test(account) && canonicalAddress(account) === canonical
+    ? account
+    : canonical;
+}
+
 async function assertSigner(options: RegistrationOptions): Promise<void> {
   options.signal?.throwIfAborted();
   await assertNetwork(options.provider, options.config);
@@ -522,6 +529,17 @@ async function assertSigner(options: RegistrationOptions): Promise<void> {
     canonicalAddress(accounts[0]) !== canonicalAddress(options.account)
   ) {
     throw new Error("Wallet account changed. Reconnect and check the name before continuing.");
+  }
+  // The relay SDK refuses a request whose `from` differs from the authorized account by even one
+  // letter's case, before anything reaches the wallet. Finding that here, before the approval
+  // update, keeps a request that was never sent from leaving a pending claim behind.
+  if (
+    options.transport === "relay" &&
+    accounts[0] !== walletAccount(options.account, canonicalAddress(options.account))
+  ) {
+    throw new Error(
+      "The wallet reports this account in a different form. Disconnect and connect the wallet again.",
+    );
   }
   options.signal?.throwIfAborted();
 }
@@ -546,12 +564,15 @@ async function send(
     await assertSigner(options);
     options.onUpdate({ step, status: "approval" });
     requested = true;
+    // The wallet checks `from` against the account exactly as it reported it (QIP-55 mixed case),
+    // so the request carries that string. Reads, storage keys and comparisons use the canonical form.
+    const wire = { ...tx, from: walletAccount(options.account, tx.from) };
     const result = await options.wallet.request({
       method: "qrl_sendTransaction",
       params: [
         options.transport === "extension"
-          ? { ...tx, value: "0", gas: Number(gas), type: "0x2" }
-          : { ...tx, gas: toQuantity(gas) },
+          ? { ...wire, value: "0", gas: Number(gas), type: "0x2" }
+          : { ...wire, gas: toQuantity(gas) },
       ],
     });
     if (!isHash(result))
