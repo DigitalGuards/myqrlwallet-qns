@@ -5,7 +5,7 @@ import tseslint from "typescript-eslint";
 import { hardenedRules, suppressionGuard } from "../scripts/eslint-policy.mjs";
 
 export default defineConfig(
-  { ignores: ["dist/**", "node_modules/**"] },
+  { ignores: ["dist/**", "dist-preview/**", "node_modules/**"] },
   suppressionGuard,
   js.configs.recommended,
   {

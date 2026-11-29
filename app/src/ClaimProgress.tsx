@@ -1,3 +1,5 @@
+import { buildSite } from "./buildSite";
+import { explorerTxUrl } from "./explorer";
 import {
   requireContract,
   registrationPlan,
@@ -154,6 +156,8 @@ interface ClaimProgressProps {
   connected?: boolean;
   searching?: boolean;
   searchError?: string | null;
+  /** Explorer transaction page up to the hash. Defaults to the build's site. */
+  explorerTxBase?: string;
 }
 
 function nextStepMessage(
@@ -224,16 +228,16 @@ function progressFor({
   return { steps, progress, current, ready, summary };
 }
 
-export function ClaimSummary(props: ClaimProgressProps) {
+export function ClaimSummary(props: ClaimProgressProps & { quiet?: boolean }) {
   return (
-    <p className="claim-summary" role="status">
+    <p className={props.quiet ? "claim-summary quiet" : "claim-summary"} role="status">
       {progressFor(props).summary}
     </p>
   );
 }
 
 export function ClaimProgress(props: ClaimProgressProps) {
-  const { name, config } = props;
+  const { name, config, explorerTxBase = buildSite.explorerTxBase } = props;
   const { steps, progress, current, ready } = progressFor(props);
   return (
     <div className="claim-progress">
@@ -277,7 +281,7 @@ export function ClaimProgress(props: ClaimProgressProps) {
               {update?.hash && (
                 <a
                   className="transaction-link"
-                  href={`https://zondscan.com/tx/${update.hash}`}
+                  href={explorerTxUrl(explorerTxBase, update.hash)}
                   target="_blank"
                   rel="noreferrer"
                 >

@@ -41,6 +41,19 @@ My names checks forward records and the verified primary name at the ownership s
 
 Forward lookup supports normalized names, including subdomains. Address lookup displays a primary name only when it resolves back to the full 64-byte address.
 
+## Site builds
+
+One code base builds two sites. Build-time settings select the site identity. `app/src/site.ts` holds all of it as plain data, `vite.config.ts` resolves it once and injects it as one constant, so a build contains only its own site. `src/site-bundle.test.ts` builds each site and fails when one carries the other's hosts, titles or links.
+
+- `VITE_SITE=names|dotqrl` (default `names`): `names` is the MyQRLWallet Names page as before. `dotqrl` is the dedicated site for `dotqrl.com`: its own header, home, About section, footer, icons, share card and network label, and nothing loaded from another host. Its icons and manifest live in `app/public-dotqrl/`. The layouts of both sites are in both bundles until the old page is retired; removing the `names` layout from the `dotqrl` build is a follow-up for then.
+- Optional text and link of the `dotqrl` site. Every value is plain text, rendered as text and never as HTML, and an empty value counts as absent. A value that is too long, spans several lines or is malformed stops the build.
+  - `VITE_PARTNER_LINE`: replaces the partner line in the footer and About (up to 240 characters). The default names DigitalGuards and MyQRLWallet.
+  - `VITE_MAINNET_LINE`: replaces "Mainnet rules will be published before launch." in the About section (up to 240 characters).
+  - `VITE_HERO_LINE`: a quiet line under the hero sentence (up to 240 characters). Absent by default.
+  - `VITE_PARTNER_LINK`: one extra link in the About section and the footer, written `Label|https://host/`. The label is plain text of up to 40 characters, and the URL must be https without credentials. Absent by default.
+
+The `dotqrl` site has one look: `styles/dotqrl.css` holds the structure and `styles/look.css` the colour and type tokens. It follows the system light or dark setting through CSS only. Headers for `dotqrl.com` are in `app/deploy/dotqrl.com.headers.md`.
+
 ## Checks
 
 ```sh
