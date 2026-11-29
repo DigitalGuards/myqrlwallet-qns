@@ -191,6 +191,11 @@ export interface PhoneHandoff {
   /** Resolves true when something on the device took the link. */
   open(uri: string): Promise<boolean>;
 }
+/**
+ * How long after a tap the page may still open another app. Browsers stop counting a tap
+ * after about five seconds; a code that took longer is left to the dialog.
+ */
+export const TAP_WINDOW_MS = 4_000;
 const devicePhoneHandoff: PhoneHandoff = {
   isPhone: isMobileBrowser,
   open: (uri) => attemptWalletRedirect(uri),
@@ -638,6 +643,7 @@ export class WalletController {
   }
   async pair(fresh = false): Promise<void> {
     if (this.state.busy && this.mode !== "extension") return;
+    const tapped = Date.now();
     this.clear();
     this.mode = "relay";
     const generation = this.generation;
@@ -658,19 +664,33 @@ export class WalletController {
       if (generation !== this.generation) return;
       this.remember("relay");
       this.update({ uri, status: "Waiting for wallet", busy: false });
-      // Only pair() opens the wallet app, and only a tap calls pair(): the wallet option and
-      // the dialog's New connection. The link goes out in the same turn the code arrives, so
-      // the tap still counts for the browser. The dialog stays open as the way in when
-      // nothing on the phone takes the link. While the code is prepared the page is busy, so
-      // no other choice can take this pairing's place; a page that was left returned above.
-      if (this.phone.isPhone() && uri.startsWith("qrlconnect:"))
-        void this.phone.open(uri).catch(() => false);
+      this.openOnPhone(uri, tapped);
       if (relay.isConnected()) this.authorizeRelay();
     } catch (error) {
       if (generation === this.generation) {
         this.update({ error: errorMessage(error), busy: false });
         await this.disconnect();
       }
+    }
+  }
+  /**
+   * Hands a fresh pairing code to the wallet app on a phone. Only pair() calls this, and
+   * only a tap calls pair(): the wallet option and the dialog's New connection.
+   *
+   * The wallet app may come forward only as the direct result of that tap. A code that
+   * arrives after the browser stopped counting the tap, or while the visitor looks at
+   * something else, stays in the dialog, which is open in every case as the way in.
+   * Nothing the device does here can end the pairing that was just shown.
+   */
+  private openOnPhone(uri: string, tapped: number): void {
+    try {
+      if (!uri.startsWith("qrlconnect:")) return;
+      if (document.visibilityState !== "visible") return;
+      if (Date.now() - tapped > TAP_WINDOW_MS) return;
+      if (!this.phone.isPhone()) return;
+      void this.phone.open(uri).catch(() => false);
+    } catch {
+      // A device that cannot be asked leaves the dialog as the way in.
     }
   }
   async reconnect(): Promise<void> {

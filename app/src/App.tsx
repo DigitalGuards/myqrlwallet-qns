@@ -148,6 +148,10 @@ function WalletPicker({
   const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     dialog.current?.showModal();
+    // The pairing dialog is fetched while the visitor still chooses. On a phone the wallet
+    // option opens the wallet app in the same turn, and that must never interrupt the
+    // download of the dialog that stays behind as the way in.
+    void import("./PairingModal").catch(() => undefined);
   }, []);
   return (
     <dialog
