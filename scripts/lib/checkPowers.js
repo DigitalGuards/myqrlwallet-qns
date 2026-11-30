@@ -37,6 +37,18 @@ function assessPowers(state, policy) {
     holder("resolver.trustedReverseRegistrar", state.trustedReverseRegistrar, contracts.ReverseRegistrar);
     row("trusted registrar == addr.reverse owner", state.trustedReverseRegistrar === state.nodes["addr.reverse"], true,
         "-", state.trustedReverseRegistrar === state.nodes["addr.reverse"] ? [] : ["TRUST_MISMATCH"]);
+    if (state.pointers) {
+        for (const name of ["Root", "FIFSQRLRegistrar", "ReverseRegistrar", "QRLPublicResolver"]) {
+            holder(`${name}.qns`, state.pointers[name], contracts.QNSRegistry);
+        }
+    }
+    if (state.baseNode !== undefined && policy.baseNodeWord !== undefined) {
+        const ok = typeof state.baseNode === "string" && state.baseNode.toLowerCase() === policy.baseNodeWord;
+        row("FIFSQRLRegistrar.baseNode", state.baseNode, policy.baseNodeWord, "-", ok ? [] : ["WIRING_MISMATCH"]);
+    }
+    row("QRLSignatureVerifier.code", Boolean(state.code[contracts.QRLSignatureVerifier]), true,
+        state.code[contracts.QRLSignatureVerifier] ? "yes" : "no",
+        state.code[contracts.QRLSignatureVerifier] ? [] : ["NO_CODE"]);
     for (const name of ["Root", "ReverseRegistrar"]) {
         const expected = name === "Root" ? handoff?.rootControllers : policy.reverseControllers;
         for (const [address, enabled] of Object.entries(state.controllers[name])) {

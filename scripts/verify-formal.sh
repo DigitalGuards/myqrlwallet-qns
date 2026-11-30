@@ -17,7 +17,38 @@ if [[ -n "${HYPERION_Z3_LIBRARY_DIR:-}" ]]; then
     export LD_LIBRARY_PATH="${HYPERION_Z3_LIBRARY_DIR}${LD_LIBRARY_PATH:+:${LD_LIBRARY_PATH}}"
 fi
 
+version_status=0
+version_output="$("${compiler}" --version 2>&1)" || version_status=$?
+if [[ "${version_status}" -ne 0 ]]; then
+    echo "Formal compiler could not be started (exit ${version_status}): ${compiler}" >&2
+    printf '%s\n' "${version_output}" >&2
+    echo "Check the compiler's shared libraries (for example Z3) and set HYPERION_Z3_LIBRARY_DIR if needed." >&2
+    exit 1
+fi
+formal_version="$(printf '%s\n' "${version_output}" | rg -o 'Version: .*' | head -n 1 || true)"
+pinned_commit="$(rg -o '"hyperionCommit": "[0-9a-f]{40}"' "${repo_root}/config/hyperion-toolchain.json" | rg -o '[0-9a-f]{40}' || true)"
+formal_commit="$(printf '%s\n' "${formal_version}" | rg -o '\+commit\.[0-9a-f]{8,40}' | head -n 1 || true)"
+formal_commit="${formal_commit#+commit.}"
+if [[ -z "${pinned_commit}" || -z "${formal_commit}" || "${pinned_commit}" != "${formal_commit}"* ]]; then
+    echo "Formal compiler commit ${formal_commit:-unknown} differs from the pinned Hyperion commit ${pinned_commit:-unknown}." >&2
+    echo "Build Hyperion with USE_Z3=ON from the pinned commit and set HYPERION_FORMAL_COMPILER." >&2
+    exit 1
+fi
+if [[ "${formal_version}" == *"+commit.${formal_commit}.mod"* ]]; then
+    echo "Formal compiler was built from a modified source tree: ${formal_version#Version: }." >&2
+    echo "Build Hyperion with USE_Z3=ON from the pinned commit and set HYPERION_FORMAL_COMPILER." >&2
+    exit 1
+fi
+
 all_targets="assert,underflow,overflow,divByZero,popEmptyArray,outOfBounds,balance"
+active_output=""
+cleanup_output() {
+    if [[ -n "${active_output}" ]]; then
+        rm -f "${active_output}"
+        active_output=""
+    fi
+}
+trap cleanup_output EXIT
 
 # Runs the model checker on one harness contract. Optional arguments select
 # the engine (chc or bmc), the target list, and a per-query solver timeout in
@@ -64,7 +95,7 @@ run_proof() {
     local safe_count
 
     proof_output="$(mktemp)"
-    trap 'rm -f "${proof_output}"' RETURN
+    active_output="${proof_output}"
 
     echo "Formal proof: ${label}"
     run_model_checker "${source}" "${contract}" "${engine}" "${targets}" "${timeout_ms}" "${proof_output}"
@@ -85,8 +116,7 @@ run_proof() {
     fi
 
     echo "Formal proof passed: ${label} (${safe_count} safe ${engine_label} targets)"
-    rm -f "${proof_output}"
-    trap - RETURN
+    cleanup_output
 }
 
 # Anti-vacuity: every witness ends in assert(false) after a production path, and
@@ -100,7 +130,7 @@ run_reachability() {
     local reachable_count
 
     witness_output="$(mktemp)"
-    trap 'rm -f "${witness_output}"' RETURN
+    active_output="${witness_output}"
 
     echo "Reachability witnesses: ${label}"
     run_model_checker "${source}" "${contract}" bmc assert 60000 "${witness_output}"
@@ -121,8 +151,7 @@ run_reachability() {
     fi
 
     echo "Reachability passed: ${label} (${reachable_count} witnesses reached)"
-    rm -f "${witness_output}"
-    trap - RETURN
+    cleanup_output
 }
 
 # The CHC counts below are name-blind, so first require every named property

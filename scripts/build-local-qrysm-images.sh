@@ -26,8 +26,9 @@ fi
 
 generator_patch_sha="$(sha256sum "${generator_patch}" | awk '{print $1}')"
 generator_source_dir="$(mktemp -d)"
+empty_context_dir="$(mktemp -d)"
 cleanup() {
-    rm -rf -- "${generator_source_dir}"
+    rm -rf -- "${generator_source_dir}" "${empty_context_dir}"
 }
 trap cleanup EXIT
 
@@ -47,13 +48,13 @@ docker build \
     "${common_args[@]}" \
     --target beacon-chain \
     --tag "${beacon_image}" \
-    "${repo_root}"
+    "${empty_context_dir}"
 
 docker build \
     "${common_args[@]}" \
     --target validator \
     --tag "${validator_image}" \
-    "${repo_root}"
+    "${empty_context_dir}"
 
 generator_args=(
     --build-arg "QRYSM_GIT_REPO=${qrysm_repository}"

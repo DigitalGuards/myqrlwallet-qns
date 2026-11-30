@@ -23,6 +23,17 @@ const repoRoot = path.join(__dirname, "..");
 const hyperionRoot = path.join(repoRoot, "contracts", "hyperion");
 const artifactsDir = path.join(repoRoot, "build", "hyperion");
 const DEFAULT_COMPILER_COMMAND = path.join(repoRoot, "..", "hyperion", "build", "hypc", "hypc");
+const COMPILER_ENV_KEYS = ["PATH", "LD_LIBRARY_PATH", "TMPDIR", "TMP", "TEMP", "LC_ALL", "LANG"];
+
+// Run hypc with an allowlisted environment so secrets such as TESTNET_SEED never reach the compiler.
+// The allowlist covers the compile and lint scripts. The semantic runner and the formal script still pass the full environment.
+function compilerEnv(env = process.env) {
+    const clean = {};
+    for (const key of COMPILER_ENV_KEYS) {
+        if (env[key] !== undefined) clean[key] = env[key];
+    }
+    return clean;
+}
 
 // Top-level deployable contracts (relative paths under contracts/hyperion/).
 // Interfaces/abstract files compile as transitive deps but are not listed here.
@@ -41,7 +52,7 @@ function ensureCompilerAvailable({
     toolchain = readHyperionToolchain(),
 } = {}) {
     const compilerBinary = resolveCompilerPath(compilerCommand);
-    const result = spawnSync(compilerBinary, ["--version"], { encoding: "utf8" });
+    const result = spawnSync(compilerBinary, ["--version"], { encoding: "utf8", env: compilerEnv() });
     if (result.error) throw result.error;
     if (result.status !== 0) {
         throw new Error((result.stderr || result.stdout || "hypc execution failed").trim());
@@ -103,7 +114,7 @@ function compileOne(relHypPath, compilerBinary) {
     execFileSync(
         compilerBinary,
         compilerArguments,
-        { stdio: ["ignore", "inherit", "inherit"] }
+        { stdio: ["ignore", "inherit", "inherit"], env: compilerEnv() }
     );
 
     return {
@@ -143,4 +154,4 @@ if (require.main === module) {
     }
 }
 
-module.exports = { DEFAULT_COMPILER_COMMAND, compileAll, ensureCompilerAvailable };
+module.exports = { DEFAULT_COMPILER_COMMAND, compileAll, compilerEnv, ensureCompilerAvailable };

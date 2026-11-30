@@ -25,6 +25,9 @@ const path = require("node:path");
 const crypto = require("node:crypto");
 const { spawnSync } = require("node:child_process");
 const { KNOWN_BUG_RULES, knownBugFindings } = require("./lib/contractKnownBugs");
+const { compilerEnv } = require("./compile-hyperion");
+
+const NON_ALLOWLISTABLE_RULES = new Set(["tx-origin", "hyperion-only", "pragma"]);
 
 const root = path.resolve(__dirname, "..");
 const ALLOWLIST_PATH = path.join(root, "config", "contract-lint-allowlist.json");
@@ -96,6 +99,36 @@ function declarations(source) {
     const functions = [];
     const variables = [];
     for (let i = 0; i < tokens.length; i++) {
+        if (tokens[i].text === "function") {
+            const start = i;
+            while (i < tokens.length && ![";", "{"].includes(tokens[i].text)) {
+                if (["(", "["].includes(tokens[i].text)) i = pairs.get(i);
+                i++;
+            }
+            if (i < tokens.length) {
+                const header = clean.slice(tokens[start].at, tokens[i].at);
+                const bodyStart = i;
+                if (tokens[i].text === "{") i = pairs.get(i);
+                const match = /^function\s+(\w+)\b/.exec(header);
+                if (match) {
+                    functions.push({
+                        contract: "<file>",
+                        kind: "free",
+                        isModifier: false,
+                        name: match[1],
+                        header,
+                        body:
+                            tokens[bodyStart].text === "{"
+                                ? clean.slice(tokens[bodyStart].at, tokens[i].at + 1)
+                                : "",
+                        bodyAt: tokens[bodyStart].at,
+                        at: tokens[start].at,
+                        text: source.slice(tokens[start].at, tokens[i].at + 1),
+                    });
+                }
+            }
+            continue;
+        }
         if (!["contract", "library", "interface"].includes(tokens[i].text)) continue;
         const kind = tokens[i].text;
         const contract = tokens[i + 1].text;
@@ -111,12 +144,13 @@ function declarations(source) {
             const bodyStart = j;
             if (tokens[j].text === "{") j = pairs.get(j);
             const text = source.slice(tokens[start].at, tokens[j].at + 1);
-            const match = /^(function\s+(\w+)|constructor|fallback|receive)\b/.exec(header);
+            const match = /^(function\s+(\w+)|modifier\s+(\w+)|constructor|fallback|receive)\b/.exec(header);
             if (match) {
                 functions.push({
                     contract,
                     kind,
-                    name: match[2] || match[1],
+                    isModifier: /^modifier\b/.test(header),
+                    name: match[2] || match[3] || match[1],
                     header,
                     body: tokens[bodyStart].text === "{" ? clean.slice(tokens[bodyStart].at, tokens[j].at + 1) : "",
                     bodyAt: tokens[bodyStart].at,
@@ -133,24 +167,82 @@ function declarations(source) {
     return { clean, functions, variables };
 }
 
-// A low-level call result is checked when the call sits in a require, assert,
-// if or return, or when its success flag is captured and later tested.
+function matchingParen(text, openIndex) {
+    let depth = 0;
+    for (let i = openIndex; i < text.length; i++) {
+        if (text[i] === "(") depth++;
+        else if (text[i] === ")") {
+            depth--;
+            if (depth === 0) return i;
+        }
+    }
+    return -1;
+}
+
+function unwrapStatement(statement, relIndex) {
+    let text = statement;
+    let offset = relIndex;
+    for (;;) {
+        const lead = /^(\s+)/.exec(text);
+        if (lead) {
+            text = text.slice(lead[1].length);
+            offset -= lead[1].length;
+        }
+        const elseHead = /^else\b/.exec(text);
+        if (elseHead && offset >= elseHead[0].length) {
+            text = text.slice(elseHead[0].length);
+            offset -= elseHead[0].length;
+            continue;
+        }
+        const ctrl = /^(if|while|for)\s*\(/.exec(text);
+        if (ctrl) {
+            const close = matchingParen(text, ctrl[0].length - 1);
+            if (close >= 0 && offset > close) {
+                text = text.slice(close + 1);
+                offset -= close + 1;
+                continue;
+            }
+        }
+        break;
+    }
+    return { text, offset };
+}
+
+// A low-level call result is checked when the call sits inside a require, assert,
+// if condition or return, or when its captured success flag is tested before being overwritten.
 function uncheckedLowLevelCalls(body) {
     const unchecked = [];
     for (const match of body.matchAll(/\.\s*(call|delegatecall|staticcall|send)\s*(\{|\()/g)) {
         const before = body.slice(0, match.index);
         const start = Math.max(before.lastIndexOf(";"), before.lastIndexOf("{"), before.lastIndexOf("}")) + 1;
         const endIndex = body.indexOf(";", match.index);
-        const statement = body.slice(start, endIndex < 0 ? body.length : endIndex).trim();
-        let checked = /^(require|assert)\s*\(|^if\s*\(|^return\b/.test(statement);
+        const rawStatement = body.slice(start, endIndex < 0 ? body.length : endIndex);
+        const { text: statement, offset } = unwrapStatement(rawStatement, match.index - start);
+        let checked = /^return\b/.test(statement);
+        if (!checked) {
+            const guardHead = /^(require|assert|if)\s*\(/.exec(statement);
+            if (guardHead) {
+                const close = matchingParen(statement, guardHead[0].length - 1);
+                checked = close >= 0 && offset < close;
+            }
+        }
         const capture =
-            /^\(\s*(?:bool\s+)?([A-Za-z_]\w*)\s*[,)]/.exec(statement) || /^bool\s+([A-Za-z_]\w*)\s*=/.exec(statement);
+            /^\(\s*(?:bool\s+)?([A-Za-z_]\w*)\s*[,)]/.exec(statement) ||
+            /^bool\s+([A-Za-z_]\w*)\s*=/.exec(statement) ||
+            /^([A-Za-z_]\w*)\s*=(?!=)/.exec(statement);
         if (!checked && capture) {
             const rest = body.slice(endIndex < 0 ? body.length : endIndex);
             const name = capture[1];
-            checked = new RegExp(
+            const checkMatch = new RegExp(
                 `(?:require|assert)\\s*\\(\\s*!?\\s*${name}\\b|if\\s*\\(\\s*!?\\s*${name}\\b|return\\s+!?\\s*${name}\\b`
-            ).test(rest);
+            ).exec(rest);
+            if (checkMatch) {
+                const beforeCheck = rest.slice(0, checkMatch.index);
+                const overwritten = new RegExp(
+                    `(?<![\\w.])${name}\\s*=(?!=)|\\([^;()]*\\b${name}\\b[^;()]*\\)\\s*=(?!=)|\\bdelete\\s+${name}\\b`
+                ).test(beforeCheck);
+                checked = !overwritten;
+            }
         }
         if (!checked) unchecked.push({ at: match.index, kind: match[1] });
     }
@@ -173,7 +265,8 @@ function sourceFindings(sources) {
                 fingerprint: hash(text),
                 detail,
             });
-        const enclosing = (index) => functions.find((f) => index >= f.at && index < f.at + f.text.length);
+        const enclosing = (index) =>
+            functions.find((f) => !f.isModifier && index >= f.at && index < f.at + f.text.length);
         const pragmas = [...clean.matchAll(/pragma\s+[^;]+;/g)];
         if (pragmas.length !== 1 || pragmas[0][0].replace(/\s+/g, " ") !== PRAGMA) {
             add("pragma", 0, content, `require exactly one "${PRAGMA}"`);
@@ -208,7 +301,7 @@ function sourceFindings(sources) {
             );
         };
         for (const fn of functions) {
-            if (fn.name === "constructor") continue;
+            if (fn.name === "constructor" || fn.isModifier || fn.kind === "free") continue;
             if (!/\b(public|external|private|internal)\b/.test(fn.header)) {
                 add("visibility", fn.at, fn.text, `${fn.contract}.${fn.name}: implicit function visibility`);
             }
@@ -222,7 +315,9 @@ function sourceFindings(sources) {
 
 function checkAllowlist(findings, allowances, label, log = console.log) {
     for (const entry of allowances) {
-        if (KNOWN_BUG_RULES.has(entry.rule)) throw new Error(`Rule ${entry.rule} cannot be allowlisted`);
+        if (KNOWN_BUG_RULES.has(entry.rule) || NON_ALLOWLISTABLE_RULES.has(entry.rule)) {
+            throw new Error(`Rule ${entry.rule} cannot be allowlisted`);
+        }
     }
     const used = new Set();
     const unmatched = findings.filter((finding) => {
@@ -253,6 +348,7 @@ function checkAllowlist(findings, allowances, label, log = console.log) {
 function compileMode(compiler, sources, mode) {
     const result = spawnSync(compiler, ["--standard-json"], {
         cwd: root,
+        env: compilerEnv(),
         encoding: "utf8",
         maxBuffer: 64 * 1024 * 1024,
         input: JSON.stringify({
@@ -286,11 +382,12 @@ function compileMode(compiler, sources, mode) {
         findings: warnings.map((item) => {
             const location = item.sourceLocation;
             const file = location?.file || "<compiler>";
-            const fragment = location ? sources[file].content.slice(location.start, location.end) : "";
+            const sourceBytes = location ? Buffer.from(sources[file].content, "utf8") : null;
+            const fragment = sourceBytes ? sourceBytes.subarray(location.start, location.end).toString("utf8") : "";
             return {
                 rule: String(item.errorCode || item.type),
                 file,
-                line: location ? sources[file].content.slice(0, location.start).split("\n").length : 0,
+                line: sourceBytes ? sourceBytes.subarray(0, location.start).toString("utf8").split("\n").length : 0,
                 fingerprint: hash(`${item.message}\n${location?.start ?? -1}\n${fragment}`),
                 detail: item.message,
             };
@@ -323,7 +420,9 @@ function main() {
     const { compilerPath } = ensureCompilerAvailable();
     for (const mode of modes) {
         const { deployable, findings } = compileMode(compilerPath, sources, mode);
-        checkAllowlist(findings, allowances.warnings, mode.name, () => {});
+        checkAllowlist(findings, allowances.warnings, mode.name, (line) => {
+            if (line.startsWith(`${mode.name}: NEW `)) console.error(line);
+        });
         console.log(`${mode.name}: ${deployable} bytecode artifacts; reviewed warnings: ${countByRule(findings)}; 0 new.`);
     }
     console.log(`Contract lint passed: ${Object.keys(sources).length} files, ${modes.length} codegen modes.`);
@@ -340,6 +439,7 @@ if (require.main === module) {
 
 module.exports = {
     KNOWN_BUG_RULES,
+    NON_ALLOWLISTABLE_RULES,
     PRAGMA,
     checkAllowlist,
     compileMode,

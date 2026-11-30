@@ -6,6 +6,7 @@
 //
 // Set TESTNET_SEED, or use QNS_PUBLIC_DEV_ACCOUNT on the local Kurtosis network.
 
+const { Buffer } = require("buffer");
 const fs = require("fs");
 const path = require("path");
 
@@ -89,9 +90,9 @@ async function sendTx(method, account, label) {
     return tx;
 }
 
-// Labelhash helper (keccak256 of UTF-8 label)
+// Labelhash helper (keccak256 of UTF-8 label bytes)
 function labelhash(label, web3) {
-    return web3.utils.keccak256(label);
+    return web3.utils.keccak256("0x" + Buffer.from(label, "utf8").toString("hex"));
 }
 
 // Namehash helper (EIP-137)
@@ -100,7 +101,7 @@ function namehash(name, web3) {
     if (name) {
         const labels = name.split(".");
         for (let i = labels.length - 1; i >= 0; i--) {
-            const labelHash = web3.utils.keccak256(labels[i]);
+            const labelHash = labelhash(labels[i], web3);
             node = web3.utils.keccak256(
                 "0x" + node.slice(2) + labelHash.slice(2)
             );
@@ -111,8 +112,28 @@ function namehash(name, web3) {
 
 // Subnode = keccak(parent || labelhash(label)).
 function subnode(parentNode, label, web3) {
-    const l = web3.utils.keccak256(label);
+    const l = labelhash(label, web3);
     return web3.utils.keccak256("0x" + parentNode.slice(2) + l.slice(2));
+}
+
+function saveConfigAtomic(configPath, config) {
+    const tmpPath = `${configPath}.tmp`;
+    // Keep the mode an operator chose; a new file starts private.
+    const mode = fs.existsSync(configPath) ? fs.statSync(configPath).mode & 0o777 : 0o600;
+    let fd;
+    try {
+        fd = fs.openSync(tmpPath, "w", mode);
+        fs.fchmodSync(fd, mode);
+        fs.writeSync(fd, JSON.stringify(config, null, 2) + "\n");
+        fs.fsyncSync(fd);
+        fs.closeSync(fd);
+        fd = undefined;
+        fs.renameSync(tmpPath, configPath);
+    } catch (error) {
+        if (fd !== undefined) fs.closeSync(fd);
+        fs.rmSync(tmpPath, { force: true });
+        throw error;
+    }
 }
 
 async function main() {
@@ -165,6 +186,25 @@ async function main() {
     console.log(`\nTLD labelhash: ${tldLabel}`);
     console.log(`TLD namehash:  ${tldNode}`);
 
+    // Prepare incremental persistence so a mid-deployment failure preserves deployed addresses.
+    config.contracts = {
+        QNSRegistry: null,
+        Root: null,
+        FIFSQRLRegistrar: null,
+        ReverseRegistrar: null,
+        QRLPublicResolver: null,
+        QRLSignatureVerifier: null,
+    };
+    config.deployer = account.address;
+    config.buildTarget = "hyperion";
+    config.artifactManifestSha256 = sha256File(
+        path.join(hyperionArtifactsDir, "manifest.json")
+    );
+    const persistProgress = (name, deployedAddress) => {
+        config.contracts[name] = deployedAddress;
+        saveConfigAtomic(configPath, config);
+    };
+
     // ------------------------------------------------------------
     // 1. QNSRegistry: deployer initially owns the root node.
     // ------------------------------------------------------------
@@ -175,6 +215,8 @@ async function main() {
     if (!Number.isSafeInteger(deploymentBlock) || deploymentBlock <= 0) {
         throw new Error("Registry receipt must contain a positive deployment block");
     }
+    config.deploymentBlock = deploymentBlock;
+    persistProgress("QNSRegistry", registry.options.address);
 
     // ------------------------------------------------------------
     // 2. Root takes the registry, then we hand root-node ownership to it.
@@ -182,6 +224,7 @@ async function main() {
     const root = await deployContract(web3, account, "Root", [
         registry.options.address,
     ]);
+    persistProgress("Root", root.options.address);
 
     console.log("\nWiring Root as root-node owner...");
     await sendTx(
@@ -204,6 +247,7 @@ async function main() {
         registry.options.address,
         tldNode,
     ]);
+    persistProgress("FIFSQRLRegistrar", fifs.options.address);
 
     console.log("\nAssigning .qrl TLD to FIFS registrar...");
     await sendTx(
@@ -234,6 +278,7 @@ async function main() {
         "ReverseRegistrar",
         [registry.options.address]
     );
+    persistProgress("ReverseRegistrar", reverseRegistrar.options.address);
 
     const reverseNode = namehash("reverse", web3);
     await sendTx(
@@ -254,6 +299,7 @@ async function main() {
         registry.options.address,
         reverseRegistrar.options.address,
     ]);
+    persistProgress("QRLPublicResolver", resolver.options.address);
 
     // ------------------------------------------------------------
     // 6. Deploy the QNS adapter for SHAKE256 and ML-DSA-87 verification.
@@ -263,6 +309,7 @@ async function main() {
         account,
         "QRLSignatureVerifier"
     );
+    persistProgress("QRLSignatureVerifier", signatureVerifier.options.address);
 
     // ------------------------------------------------------------
     // 7. Point reverseRegistrar's defaultResolver at QRLPublicResolver.
@@ -274,28 +321,10 @@ async function main() {
     );
 
     // ------------------------------------------------------------
-    // Persist addresses.
+    // Mark deployment completion timestamp.
     // ------------------------------------------------------------
-    if (config.contracts && Object.values(config.contracts).some(Boolean)) {
-        config.previousContracts = config.contracts;
-    }
-    config.contracts = {
-        QNSRegistry: registry.options.address,
-        Root: root.options.address,
-        FIFSQRLRegistrar: fifs.options.address,
-        ReverseRegistrar: reverseRegistrar.options.address,
-        QRLPublicResolver: resolver.options.address,
-        QRLSignatureVerifier: signatureVerifier.options.address,
-    };
     config.deployedAt = new Date().toISOString();
-    config.deploymentBlock = deploymentBlock;
-    config.deployer = account.address;
-    config.buildTarget = "hyperion";
-    config.artifactManifestSha256 = sha256File(
-        path.join(hyperionArtifactsDir, "manifest.json")
-    );
-
-    fs.writeFileSync(configPath, JSON.stringify(config, null, 2) + "\n");
+    saveConfigAtomic(configPath, config);
 
     console.log("\n" + "=".repeat(60));
     console.log("Deployment complete. Addresses written to:");
@@ -319,4 +348,4 @@ if (require.main === module) {
     });
 }
 
-module.exports = { main };
+module.exports = { main, saveConfigAtomic };

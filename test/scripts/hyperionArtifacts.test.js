@@ -204,8 +204,9 @@ test("rejects manifests produced by an unreviewed compiler", async (t) => {
     });
 });
 
-test("live target probe checks SHAKE256 slot 6 and the 64-byte ML-DSA-87 slot 3 frame", async () => {
+test("live target probe checks SHAKE256 slot 6 and positive and negative 64-byte ML-DSA-87 slot 3 frames", async () => {
     const calls = [];
+    let slot3Calls = 0;
     const web3 = {
         qrl: {
             async call({ to, data }, block) {
@@ -216,15 +217,20 @@ test("live target probe checks SHAKE256 slot 6 and the 64-byte ML-DSA-87 slot 3 
                         .update(Buffer.from(data.slice(2), "hex"))
                         .digest("hex")}`;
                 }
-                if (to.endsWith("03")) return `0x${"00".repeat(63)}01`;
+                if (to.endsWith("03")) {
+                    slot3Calls++;
+                    return slot3Calls === 1 ? `0x${"00".repeat(63)}01` : `0x${"00".repeat(64)}`;
+                }
                 throw new Error(`unexpected target ${to}`);
             },
         },
     };
 
     await assertQrl2PQPrecompileTarget(web3);
-    assert.equal(calls.length, 3);
+    assert.equal(calls.length, 5);
     assert.equal((calls[2].data.length - 2) / 2, 64 + 2592 + 4627 + 1 + 11);
+    assert.equal((calls[3].data.length - 2) / 2, 64 + 2592 + 4627 + 1 + 11);
+    assert.equal((calls[4].data.length - 2) / 2, 64 + 2592 + 4627 + 1 + 11);
     assert.ok(calls.every((call) => call.block === "latest"));
 });
 

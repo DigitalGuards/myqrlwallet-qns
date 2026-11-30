@@ -6,10 +6,13 @@ const test = require("node:test");
 
 const {
     KNOWN_BUG_RULES,
+    NON_ALLOWLISTABLE_RULES,
     PRAGMA,
     checkAllowlist,
+    compileMode,
     hyperionOnlyFindings,
     masked,
+    modes,
     sourceFindings,
     sourcesIn,
 } = require("../../scripts/lint-contracts");
@@ -344,5 +347,71 @@ test("the Hyperion-only rule finds Solidity and Foundry files", () => {
         assert.deepEqual(files, ["Token.sol", "foundry.toml"]);
     } finally {
         fs.rmSync(directory, { recursive: true, force: true });
+    }
+});
+
+test("tx-origin, hyperion-only, and pragma cannot be allowlisted", () => {
+    for (const rule of NON_ALLOWLISTABLE_RULES) {
+        assert.throws(() => checkAllowlist([], [{ rule }], "source", quiet), /cannot be allowlisted/);
+    }
+});
+
+test("low-level-call catches braceless if bodies, overwritten flags, modifiers, and free functions", () => {
+    const emit = "event E(); ";
+    const lowLevel = (source) =>
+        sourceFindings({ "contracts/Calls.hyp": { content: `${PRAGMA}\n${source}` } }).filter(
+            (finding) => finding.rule === "low-level-call"
+        );
+    assert.equal(lowLevel(`contract C { ${emit}function f(bool c, address t) external { if (c) t.call(""); emit E(); } }`).length, 1);
+    assert.equal(lowLevel(`contract C { ${emit}function f(address payable t) external { if (t.send(1)) {} emit E(); } }`).length, 0);
+    assert.equal(
+        lowLevel(`contract C { ${emit}function f(address a, address b) external { (bool ok,) = a.call(""); (ok,) = b.call(""); require(ok); emit E(); } }`).length,
+        1
+    );
+    assert.equal(
+        lowLevel(`contract C { ${emit}function f(address a, address b) external { (bool ok,) = a.call(""); require(ok); (ok,) = b.call(""); require(ok); emit E(); } }`).length,
+        0
+    );
+    assert.equal(lowLevel(`contract C { modifier m(address t) { t.call(""); _; } }`).length, 1);
+    assert.equal(lowLevel(`function helper(address t) { t.call(""); } contract C {}`).length, 1);
+    assert.deepEqual(
+        sourceFindings({
+            "contracts/Clean.hyp": {
+                content: `${PRAGMA}\nfunction helper(address t) { (bool ok,) = t.call(""); require(ok); }\ncontract C { modifier m() { _; } }`,
+            },
+        }),
+        []
+    );
+});
+
+test("checkAllowlist logs NEW warning lines before throwing and compileMode strips secrets from env", () => {
+    const logged = [];
+    assert.throws(
+        () =>
+            checkAllowlist(
+                [{ rule: "2072", file: "Test.hyp", line: 5, fingerprint: "ab", detail: "Unused local variable." }],
+                [],
+                "legacy-optimized",
+                (line) => {
+                    if (line.startsWith("legacy-optimized: NEW ")) logged.push(line);
+                }
+            ),
+        /without a reviewed allowlist entry/
+    );
+    assert.deepEqual(logged, ["legacy-optimized: NEW Test.hyp:5 2072 Unused local variable."]);
+
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "qns-lint-env-"));
+    const saved = process.env.TESTNET_SEED;
+    process.env.TESTNET_SEED = "secret-test-seed";
+    try {
+        const logFile = path.join(dir, "env.log");
+        const bin = path.join(dir, "hypc");
+        fs.writeFileSync(bin, `#!/bin/sh\necho "seed=\${TESTNET_SEED:-none}" > "${logFile}"\nexit 1\n`, { mode: 0o755 });
+        assert.throws(() => compileMode(bin, {}, modes[0]));
+        assert.equal(fs.readFileSync(logFile, "utf8").trim(), "seed=none");
+    } finally {
+        if (saved === undefined) delete process.env.TESTNET_SEED;
+        else process.env.TESTNET_SEED = saved;
+        fs.rmSync(dir, { recursive: true, force: true });
     }
 });
