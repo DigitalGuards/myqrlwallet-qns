@@ -125,6 +125,15 @@ html[data-site="dotqrl"] {
 [data-site="dotqrl"] .site-header button.secondary:hover:not(:disabled) {
   background: var(--q-hover);
 }
+/* A connected wallet shows in the header: its button takes the accent. */
+[data-site="dotqrl"] .site-header button.secondary.connected {
+  background: var(--q-accent);
+  color: var(--q-on-accent);
+  border-color: transparent;
+}
+[data-site="dotqrl"] .site-header button.secondary.connected:hover:not(:disabled) {
+  background: var(--q-accent-hover);
+}
 [data-site="dotqrl"] button.text-button {
   background: transparent;
   color: var(--q-link);

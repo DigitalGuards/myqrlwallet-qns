@@ -959,7 +959,7 @@ export function App({
           {site.dedicated && <a href="#about">About</a>}
         </nav>
         <button
-          className="secondary"
+          className={wallet.account ? "secondary connected" : "secondary"}
           disabled={(wallet.busy && wallet.transport !== "extension") || claiming}
           onClick={() => {
             if (wallet.account || wallet.transport === "extension") void controller.disconnect();

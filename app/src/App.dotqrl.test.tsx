@@ -67,6 +67,37 @@ it("shows the dedicated header, network label, About and footer with neutral tex
   expect(document.querySelector(".hero-line")).toBeNull();
 });
 
+it("marks the header button while a wallet is connected", async () => {
+  const chain = new MockChain();
+  const controller = new WalletController(testnet);
+  render(
+    <App config={testnet} provider={chain} controller={controller} site={resolveSite("dotqrl")} />,
+  );
+  const header = within(screen.getByRole("banner"));
+  expect(header.getByRole("button", { name: "Connect wallet" }).className).toBe("secondary");
+  await act(() =>
+    controller.connectExtension({
+      id: "com.qrlwallet.extension",
+      name: "MyQRLWallet Extension",
+      provider: {
+        request: (args) => chain.request(args),
+        listen: () => () => {
+          // This request-only provider installs no event listeners to remove.
+        },
+      },
+    }),
+  );
+  await waitFor(() => {
+    expect(header.getByRole("button", { name: "Disconnect" }).className).toBe(
+      "secondary connected",
+    );
+  });
+  await act(() => controller.disconnect());
+  await waitFor(() => {
+    expect(header.getByRole("button", { name: "Connect wallet" }).className).toBe("secondary");
+  });
+});
+
 it("renders the optional texts and the extra link as plain text", () => {
   renderSite(example);
   expect(screen.getByText("A project with Example Org <b>")).toBeDefined();
