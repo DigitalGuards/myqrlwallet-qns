@@ -434,7 +434,9 @@ html[data-site="dotqrl"] {
   padding-top: 0;
 }
 
-/* Primary buttons that cannot be used yet stay readable and keep their shape. */
+/* Primary buttons that cannot be used yet stay readable and keep their shape. So does
+   the header button of a connected wallet while a claim keeps it disabled. */
+[data-site="dotqrl"] .site-header button.secondary.connected:disabled,
 [data-site="dotqrl"] button:disabled:not(.secondary):not(.text-button) {
   opacity: 1;
   background: var(--q-disabled-bg);
