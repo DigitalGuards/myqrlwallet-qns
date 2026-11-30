@@ -73,15 +73,20 @@ function partnerLinks(extra: SiteLink | null): SiteLink[] {
 /** The QRL project's own site, linked from the footer of the dedicated site. */
 const QRL_SITE: SiteLink = { label: "theqrl.org", href: "https://www.theqrl.org/" };
 
+/**
+ * The site a link belongs to: its host name without a leading "www." and without a
+ * trailing dot. The port is ignored, and a subdomain such as docs.theqrl.org is a
+ * site of its own.
+ */
 function siteOf(href: string): string | null {
   try {
-    return new URL(href).hostname.replace(/^www\./, "");
+    return new URL(href).hostname.replace(/\.$/, "").replace(/^www\./, "");
   } catch {
     return null;
   }
 }
 
-/** One link per site: an extra link to the project's site takes the place of the plain one. */
+/** One link per site: the fixed theqrl.org link is left out when the extra link points to theqrl.org. */
 function projectLinks(extra: SiteLink | null): SiteLink[] {
   return extra && siteOf(extra.href) === siteOf(QRL_SITE.href) ? [] : [QRL_SITE];
 }

@@ -83,12 +83,33 @@ describe("site identity", () => {
   });
 
   it("keeps one link per site when the extra link points to the project's own site", () => {
-    for (const href of ["https://theqrl.org/", "https://www.theqrl.org/about"]) {
+    for (const href of [
+      "https://theqrl.org/",
+      "https://www.theqrl.org/",
+      "https://www.theqrl.org/about",
+      "https://WWW.THEQRL.ORG/",
+      "https://theqrl.org./",
+      "https://theqrl.org:8443/",
+    ]) {
       const site = siteFromEnv({ VITE_SITE: "dotqrl", VITE_PARTNER_LINK: `Example Org|${href}` });
       expect(site.links.footer.map((link) => link.label)).toEqual([
         "DigitalGuards",
         "MyQRLWallet",
         "Example Org",
+        "ShorScan",
+      ]);
+      expect(site.links.footer[2]?.href).toBe(new URL(href).href);
+    }
+  });
+
+  it("treats a subdomain and another domain as sites of their own", () => {
+    for (const href of ["https://docs.theqrl.org/", "https://example.org/theqrl.org"]) {
+      const site = siteFromEnv({ VITE_SITE: "dotqrl", VITE_PARTNER_LINK: `Example Org|${href}` });
+      expect(site.links.footer.map((link) => link.label)).toEqual([
+        "DigitalGuards",
+        "MyQRLWallet",
+        "Example Org",
+        "theqrl.org",
         "ShorScan",
       ]);
     }
