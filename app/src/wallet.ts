@@ -176,6 +176,33 @@ export function extensionAnnouncement(value: unknown): WalletChoice | null {
   };
 }
 
+/** Shown from the moment the wallet is paired until it has shared an account. */
+export const APPROVE_CONNECTION = "Approve the connection in your wallet";
+
+/** The connect library's status words in this page's wording. */
+const RELAY_STATUS: Record<string, string> = {
+  connecting: "Preparing connection",
+  waiting: "Waiting for wallet",
+  key_exchange: "Waiting for wallet",
+  reconnecting: "Reconnecting",
+  disconnected: "Disconnected",
+};
+
+/**
+ * What the page says for a status of the connect library. A paired wallet counts as
+ * connected only once it has shared an account. Until then a new pairing (its dialog is
+ * open) says what it waits for, and a restored pairing, which the wallet answers without
+ * asking again, keeps reading "Reconnecting". A status this page does not know is shown
+ * as it came.
+ */
+export function relayStatusText(status: string, hasAccount: boolean, pairing: boolean): string {
+  if (status === "connected") {
+    if (hasAccount) return "Connected";
+    return pairing ? APPROVE_CONNECTION : "Reconnecting";
+  }
+  return RELAY_STATUS[status] ?? status;
+}
+
 export class WalletController {
   private state: WalletState = {
     choices: [],
@@ -351,7 +378,10 @@ export class WalletController {
         if (this.mode === "relay") this.update({ revision: this.state.revision + 1 });
       }),
       relay.listen("statusChanged", (status) => {
-        if (this.mode === "relay" && typeof status === "string") this.update({ status });
+        if (this.mode !== "relay" || typeof status !== "string") return;
+        this.update({
+          status: relayStatusText(status, this.state.account !== null, this.state.uri !== null),
+        });
       }),
       relay.listen("disconnect", () => {
         if (this.mode !== "relay" || this.state.busy) return;
@@ -401,6 +431,9 @@ export class WalletController {
     const work = (async () => {
       try {
         const cached = relay.getAccounts();
+        // A new pairing: the wallet now asks its owner to share an account. A restored
+        // pairing is answered without a question, so it keeps its status.
+        if (!cached.length && this.state.uri !== null) this.update({ status: APPROVE_CONNECTION });
         const accounts: unknown = cached.length
           ? cached
           : await relay.request({ method: "qrl_requestAccounts" });
@@ -419,7 +452,8 @@ export class WalletController {
         });
       } catch (error) {
         if (generation !== this.generation || this.mode !== "relay") return;
-        this.update({ error: errorMessage(error) });
+        // Nothing waits for an approval any more, whatever the disconnect below achieves.
+        this.update({ error: errorMessage(error), status: "Disconnected" });
         await this.disconnect();
       }
     })();

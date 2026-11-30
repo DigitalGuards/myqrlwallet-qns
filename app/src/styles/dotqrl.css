@@ -125,6 +125,15 @@ html[data-site="dotqrl"] {
 [data-site="dotqrl"] .site-header button.secondary:hover:not(:disabled) {
   background: var(--q-hover);
 }
+/* A connected wallet shows in the header: its button takes the accent. */
+[data-site="dotqrl"] .site-header button.secondary.connected {
+  background: var(--q-accent);
+  color: var(--q-on-accent);
+  border-color: transparent;
+}
+[data-site="dotqrl"] .site-header button.secondary.connected:hover:not(:disabled) {
+  background: var(--q-accent-hover);
+}
 [data-site="dotqrl"] button.text-button {
   background: transparent;
   color: var(--q-link);
@@ -425,7 +434,9 @@ html[data-site="dotqrl"] {
   padding-top: 0;
 }
 
-/* Primary buttons that cannot be used yet stay readable and keep their shape. */
+/* Primary buttons that cannot be used yet stay readable and keep their shape. So does
+   the header button of a connected wallet while a claim keeps it disabled. */
+[data-site="dotqrl"] .site-header button.secondary.connected:disabled,
 [data-site="dotqrl"] button:disabled:not(.secondary):not(.text-button) {
   opacity: 1;
   background: var(--q-disabled-bg);
