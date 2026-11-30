@@ -72,6 +72,49 @@ describe("site identity", () => {
     ]);
   });
 
+  it("links the QRL project's own site from the footer of the dedicated site", () => {
+    const labels = resolveSite("dotqrl").links.footer.map((link) => link.label);
+    expect(labels).toEqual(["DigitalGuards", "MyQRLWallet", "theqrl.org", "ShorScan"]);
+    expect(resolveSite("dotqrl").links.footer).toContainEqual({
+      label: "theqrl.org",
+      href: "https://www.theqrl.org/",
+    });
+    expect(resolveSite("names").links.footer.map((link) => link.label)).toEqual(["MyQRLWallet"]);
+  });
+
+  it("keeps one link per site when the extra link points to the project's own site", () => {
+    for (const href of [
+      "https://theqrl.org/",
+      "https://www.theqrl.org/",
+      "https://www.theqrl.org/about",
+      "https://WWW.THEQRL.ORG/",
+      "https://theqrl.org./",
+      "https://theqrl.org:8443/",
+    ]) {
+      const site = siteFromEnv({ VITE_SITE: "dotqrl", VITE_PARTNER_LINK: `Example Org|${href}` });
+      expect(site.links.footer.map((link) => link.label)).toEqual([
+        "DigitalGuards",
+        "MyQRLWallet",
+        "Example Org",
+        "ShorScan",
+      ]);
+      expect(site.links.footer[2]?.href).toBe(new URL(href).href);
+    }
+  });
+
+  it("treats a subdomain and another domain as sites of their own", () => {
+    for (const href of ["https://docs.theqrl.org/", "https://example.org/theqrl.org"]) {
+      const site = siteFromEnv({ VITE_SITE: "dotqrl", VITE_PARTNER_LINK: `Example Org|${href}` });
+      expect(site.links.footer.map((link) => link.label)).toEqual([
+        "DigitalGuards",
+        "MyQRLWallet",
+        "Example Org",
+        "theqrl.org",
+        "ShorScan",
+      ]);
+    }
+  });
+
   it("takes plain text and one link from the environment", () => {
     const site = siteFromEnv(EXAMPLE);
     expect(site.partnerLine).toBe("QNS is built with Example Org.");
@@ -130,9 +173,10 @@ describe("site identity", () => {
   it("caps the link address", () => {
     const dotqrl = { VITE_SITE: "dotqrl" };
     const path = (length: number) => `https://example.org/${"a".repeat(length - 20)}`;
+    // DigitalGuards, MyQRLWallet, the extra link, theqrl.org and ShorScan.
     expect(
       siteFromEnv({ ...dotqrl, VITE_PARTNER_LINK: `Label|${path(200)}` }).links.footer,
-    ).toHaveLength(4);
+    ).toHaveLength(5);
     expect(() => siteFromEnv({ ...dotqrl, VITE_PARTNER_LINK: `Label|${path(201)}` })).toThrow(
       "VITE_PARTNER_LINK",
     );

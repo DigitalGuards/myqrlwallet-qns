@@ -40,7 +40,13 @@ export type {
   TransactionStatus,
   TransactionUpdate,
 } from "./registration.js";
-export { listOwnedNames, OWNED_NAME_CHECKS } from "./owned.js";
+export {
+  listOwnedNames,
+  LOG_CACHE_MAX_AGE_MS,
+  LOG_TAIL_BLOCKS,
+  OWNED_NAME_CHECKS,
+  OwnedLogCache,
+} from "./owned.js";
 export type { OwnedName, OwnedNameOptions } from "./owned.js";
 export {
   MLDSA87_DIGEST_BYTES,

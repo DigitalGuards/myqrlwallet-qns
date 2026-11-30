@@ -3,6 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { config, MockChain } from "../../sdk/src/__tests__/mockProvider";
 import { App } from "./App";
 import { resolveSite } from "./site";
+import { TestWallet } from "./__tests__/mockWallet";
 import { WalletController } from "./wallet";
 
 beforeEach(() => {
@@ -60,11 +61,96 @@ it("shows the dedicated header, network label, About and footer with neutral tex
   expect(footer.getAllByRole("link").map((link) => link.textContent)).toEqual([
     "DigitalGuards",
     "MyQRLWallet",
+    "theqrl.org",
     "ShorScan",
     "Source code",
   ]);
+  expect(footer.getByRole("link", { name: "theqrl.org" }).getAttribute("href")).toBe(
+    "https://www.theqrl.org/",
+  );
   expect(footer.getByText(/Test network\./)).toBeDefined();
   expect(document.querySelector(".hero-line")).toBeNull();
+});
+
+it("marks the header button while an extension account is connected", async () => {
+  const chain = new MockChain();
+  const controller = new WalletController(testnet);
+  render(
+    <App config={testnet} provider={chain} controller={controller} site={resolveSite("dotqrl")} />,
+  );
+  const header = within(screen.getByRole("banner"));
+  expect(header.getByRole("button", { name: "Connect wallet" }).className).toBe("secondary");
+  await act(() =>
+    controller.connectExtension({
+      id: "com.qrlwallet.extension",
+      name: "MyQRLWallet Extension",
+      provider: {
+        request: (args) => chain.request(args),
+        listen: () => () => {
+          // This request-only provider installs no event listeners to remove.
+        },
+      },
+    }),
+  );
+  await waitFor(() => {
+    expect(header.getByRole("button", { name: "Disconnect" }).className).toBe(
+      "secondary connected",
+    );
+  });
+  await act(() => controller.disconnect());
+  await waitFor(() => {
+    expect(header.getByRole("button", { name: "Connect wallet" }).className).toBe("secondary");
+  });
+});
+
+it("keeps the outline while an extension is chosen and has shared no account yet", async () => {
+  const chain = new MockChain();
+  const controller = new WalletController(testnet);
+  render(
+    <App config={testnet} provider={chain} controller={controller} site={resolveSite("dotqrl")} />,
+  );
+  const header = within(screen.getByRole("banner"));
+  act(() => {
+    void controller.connectExtension({
+      id: "com.qrlwallet.extension",
+      name: "MyQRLWallet Extension",
+      provider: {
+        // The extension never answers: its owner has not unlocked or approved yet.
+        request: () => new Promise<unknown>(() => undefined),
+        listen: () => () => {
+          // This request-only provider installs no event listeners to remove.
+        },
+      },
+    });
+  });
+  await waitFor(() => {
+    expect(header.getByRole("button", { name: "Disconnect" }).className).toBe("secondary");
+  });
+});
+
+it("marks the header button for a paired wallet that shared its account", async () => {
+  localStorage.setItem(
+    `qns:wallet:${testnet.chainId}:${testnet.contracts.QNSRegistry ?? ""}`,
+    "relay",
+  );
+  const relay = new TestWallet();
+  relay.stored = true;
+  relay.connected = true;
+  const controller = new WalletController(testnet, () => relay);
+  render(
+    <App
+      config={testnet}
+      provider={new MockChain()}
+      controller={controller}
+      site={resolveSite("dotqrl")}
+    />,
+  );
+  const header = within(screen.getByRole("banner"));
+  await waitFor(() => {
+    expect(header.getByRole("button", { name: "Disconnect" }).className).toBe(
+      "secondary connected",
+    );
+  });
 });
 
 it("renders the optional texts and the extra link as plain text", () => {

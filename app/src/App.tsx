@@ -3,6 +3,7 @@ import {
   Suspense,
   useEffect,
   useRef,
+  useMemo,
   useState,
   useSyncExternalStore,
   type SyntheticEvent,
@@ -14,6 +15,7 @@ import {
   canonicalAddress,
   isDeployed,
   listOwnedNames,
+  OwnedLogCache,
   normalize,
   registerName,
   registrationName,
@@ -398,6 +400,9 @@ export function App({
       operation.current?.abort();
     };
   }, [wallet.provider, wallet.account, wallet.revision, config, provider, controller]);
+  // One in-memory log cache per config and provider: the first listing reads every block and
+  // later refreshes read only the newest ones.
+  const logCache = useMemo(() => new OwnedLogCache(), [config, provider]);
   useEffect(() => {
     const abort = new AbortController();
     setNames([]);
@@ -407,6 +412,7 @@ export function App({
     if (wallet.account && network.ready) {
       setNamesLoading(true);
       void listOwnedNames(wallet.account, { config, provider }, knownNames(config), abort.signal, {
+        cache: logCache,
         onUnchecked: (count) => {
           if (!abort.signal.aborted) setNamesUnchecked(count);
         },
@@ -425,7 +431,7 @@ export function App({
     return () => {
       abort.abort();
     };
-  }, [wallet.account, wallet.revision, config, provider, network.ready, refresh]);
+  }, [wallet.account, wallet.revision, config, provider, logCache, network.ready, refresh]);
 
   async function searchName(event: SyntheticEvent): Promise<void> {
     event.preventDefault();
@@ -963,7 +969,7 @@ export function App({
           {site.dedicated && <a href="#about">About</a>}
         </nav>
         <button
-          className="secondary"
+          className={wallet.account ? "secondary connected" : "secondary"}
           disabled={(wallet.busy && wallet.transport !== "extension") || claiming}
           onClick={() => {
             if (wallet.account || wallet.transport === "extension") void controller.disconnect();
@@ -1234,6 +1240,7 @@ export function App({
                     className="text-button"
                     disabled={namesLoading}
                     onClick={() => {
+                      logCache.clear();
                       setRefresh((value) => value + 1);
                       void refreshName();
                     }}
@@ -1275,6 +1282,7 @@ export function App({
                               className="text-button"
                               disabled={namesLoading}
                               onClick={() => {
+                                logCache.clear();
                                 setRefresh((value) => value + 1);
                                 if (readErrorName === name.name) void refreshName();
                               }}

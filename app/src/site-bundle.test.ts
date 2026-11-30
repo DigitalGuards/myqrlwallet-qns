@@ -60,6 +60,7 @@ describe("a build carries only its own site's identity data", () => {
         "https://dotqrl.com/",
         "Operated by DigitalGuards",
         "Free on the test network",
+        "https://www.theqrl.org/",
       ])
         expect(text, own).toContain(own);
       for (const other of [
@@ -91,6 +92,7 @@ describe("a build carries only its own site's identity data", () => {
         "Operated by DigitalGuards",
         "Free on the test network",
         "shorscan.com/tx/",
+        "https://www.theqrl.org/",
       ])
         expect(text, other).not.toContain(other);
     },

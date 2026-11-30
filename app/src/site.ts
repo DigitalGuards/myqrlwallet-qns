@@ -70,6 +70,27 @@ function partnerLinks(extra: SiteLink | null): SiteLink[] {
   ];
 }
 
+/** The QRL project's own site, linked from the footer of the dedicated site. */
+const QRL_SITE: SiteLink = { label: "theqrl.org", href: "https://www.theqrl.org/" };
+
+/**
+ * The site a link belongs to: its host name without a leading "www." and without a
+ * trailing dot. The port is ignored, and a subdomain such as docs.theqrl.org is a
+ * site of its own.
+ */
+function siteOf(href: string): string | null {
+  try {
+    return new URL(href).hostname.replace(/\.$/, "").replace(/^www\./, "");
+  } catch {
+    return null;
+  }
+}
+
+/** One link per site: the fixed theqrl.org link is left out when the extra link points to theqrl.org. */
+function projectLinks(extra: SiteLink | null): SiteLink[] {
+  return extra && siteOf(extra.href) === siteOf(QRL_SITE.href) ? [] : [QRL_SITE];
+}
+
 const REMOTE_ICONS: SiteIcon[] = [
   {
     rel: "icon",
@@ -172,6 +193,7 @@ export function resolveSite(id: SiteId, overrides: SiteOverrides = {}): SiteIden
       sourceLabel: "Source code",
       footer: [
         ...partnerLinks(overrides.partnerLink ?? null),
+        ...projectLinks(overrides.partnerLink ?? null),
         { label: "ShorScan", href: "https://shorscan.com" },
       ],
       about: [
