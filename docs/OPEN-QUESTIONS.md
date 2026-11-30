@@ -1,5 +1,7 @@
 # Open QRL 2.0 questions
 
+Status, 30 November 2026: the QNS contracts are deployed on a QRL 2.0 test network with chain ID `3151909`, and the registration app is live at https://dotqrl.com. The QIP draft is open as [theQRL/qips pull request 46](https://github.com/theQRL/qips/pull/46). The questions below are unchanged unless they carry a note of that date.
+
 Updated 2026-08-24.
 
 ## Resolved for implementation
@@ -30,6 +32,6 @@ Updated 2026-08-24.
 
 ## Network timing
 
-The legacy public Testnet V2 deployment uses 20-byte addresses. New QNS contracts should be deployed to a 64-byte Kurtosis network until the public QRL 2.0 testnet is available and exposes matching RPC, wallet, and explorer tooling.
+Status, 30 November 2026: QNS runs on a QRL 2.0 test network with chain ID `3151909` (public node access `https://qrlwallet.com/api/qrl-rpc/testnet`), and the local 64-byte Kurtosis network remains the network for development and review runs. Before that test network existed, new QNS contracts went only to the Kurtosis network, because the legacy public Testnet V2 deployment used 20-byte addresses.
 
 Current source and published container tags were temporarily out of step during the 2026-08-23 validation. `cyyber/qrysm@b53fd7c4` and `theQRL/qrl-genesis-generator@6a11fbce` accepted 64-byte withdrawal, deposit-contract, and execution addresses and produced a working network. The published Qrysm `latest` beacon and validator images identified themselves as older 2025 builds and could not provide this composition. The local scripts therefore build and label the pinned sources until upstream publishes equivalent images.

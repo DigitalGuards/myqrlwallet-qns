@@ -110,4 +110,6 @@ Each package exercises unchanged sources with an exact manifest; the round 2 SDK
 
 Both final integration runs passed all 20 scenarios (21 node:test results including the enclosing test), with exit code 0. Measured command durations were 199.83 seconds for the app and 165.06 seconds for the SDK. Earlier fixture failures were corrected before these full reruns. Tooling formatting and `git diff --check` also exited 0.
 
-The source-equality fix changes the shared checker, its unit and integration tests, and this census. Existing CI jobs already run both integration selections and the unit suite. Application and SDK source, package metadata, and lockfiles are unchanged. Changes remain uncommitted.
+The source-equality fix changes the shared checker, its unit and integration tests, and this census. Existing CI jobs already run both integration selections and the unit suite. Application and SDK source, package metadata, and lockfiles are unchanged.
+
+Status, 30 November 2026: this census records the state of 2026-10-23. The lint setup was committed in pull request 12, and pull request 13 fixed every recorded finding, so both `eslint-ratchet.json` files are empty (`{}`). The `app` and `sdk` jobs in `.github/workflows/ci.yml` lint through the ratchet on every pull request. Since pull request 20, the ratchet integration suite runs from `.github/workflows/lint-tooling-ci.yml` when the lint tooling or a package's lint inputs change, and weekly; the unit tests run with `npm run test:scripts`.
