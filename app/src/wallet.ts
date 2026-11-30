@@ -384,7 +384,7 @@ export class WalletController {
         )
           return;
         const id = value.id;
-        // Connect 5.2.1 exposes late IDs without an outgoing-ID hook. Unbound responses
+        // Connect exposes late IDs without an outgoing-ID hook. Unbound responses
         // require explicit transaction lookup or name-state recovery.
         if (id !== this.expectedLateResponse) return;
         if (typeof value.result === "string" && /^0x[0-9a-fA-F]{64}$/.test(value.result)) {
