@@ -471,27 +471,44 @@ export async function waitForReceipt(
 ): Promise<void> {
   const until = Date.now() + (options.receiptTimeoutMs ?? 600_000);
   let expected = options.expected;
+  const verifyReceipt = async (receipt: unknown): Promise<void> => {
+    if (expected) {
+      const nonce = await transactionNonce(hash, expected, options.provider);
+      if (nonce !== null) {
+        if (expected.nonce !== nonce) options.onNonce?.(nonce);
+        expected = { ...expected, nonce };
+      } else {
+        throw new PendingTransactionError(hash);
+      }
+    }
+    if (
+      !isRecord(receipt) ||
+      typeof receipt.transactionHash !== "string" ||
+      receipt.transactionHash.toLowerCase() !== hash.toLowerCase() ||
+      !isHash(receipt.blockHash)
+    )
+      throw new Error("Invalid transaction receipt");
+    quantity(receipt.blockNumber);
+    const status = quantity(receipt.status);
+    if (status === 0n) throw new RevertedTransactionError();
+    if (status !== 1n) throw new Error("Invalid transaction status");
+  };
   do {
     options.signal?.throwIfAborted();
     const receipt = await options.provider.request({
       method: "qrl_getTransactionReceipt",
       params: [hash],
     });
-    if (expected && (receipt !== null || expected.nonce === undefined)) {
+    if (receipt !== null) {
+      await verifyReceipt(receipt);
+      return;
+    }
+    if (expected && expected.nonce === undefined) {
       const nonce = await transactionNonce(hash, expected, options.provider);
       if (nonce !== null) {
-        if (expected.nonce !== nonce) options.onNonce?.(nonce);
+        options.onNonce?.(nonce);
         expected = { ...expected, nonce };
-      } else if (receipt !== null) throw new PendingTransactionError(hash);
-    }
-    if (receipt !== null) {
-      if (!isRecord(receipt) || receipt.transactionHash !== hash || !isHash(receipt.blockHash))
-        throw new Error("Invalid transaction receipt");
-      quantity(receipt.blockNumber);
-      const status = quantity(receipt.status);
-      if (status === 0n) throw new RevertedTransactionError();
-      if (status !== 1n) throw new Error("Invalid transaction status");
-      return;
+      }
     }
     if (expected?.nonce !== undefined) {
       const chain = quantity(await options.provider.request({ method: "qrl_chainId" }));
@@ -503,7 +520,18 @@ export async function waitForReceipt(
           params: [expected.from, "latest"],
         }),
       );
-      if (confirmed > quantity(expected.nonce)) throw new ReplacedTransactionError();
+      if (confirmed > quantity(expected.nonce)) {
+        // Re-check the receipt once so a transaction mined between the two RPC calls is not marked replaced.
+        const lateReceipt = await options.provider.request({
+          method: "qrl_getTransactionReceipt",
+          params: [hash],
+        });
+        if (lateReceipt !== null) {
+          await verifyReceipt(lateReceipt);
+          return;
+        }
+        throw new ReplacedTransactionError();
+      }
     }
     if (Date.now() >= until) break;
     await new Promise<void>((resolve) => setTimeout(resolve, options.pollIntervalMs ?? 3000));

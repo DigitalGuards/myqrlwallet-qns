@@ -752,6 +752,8 @@ export function App({
   }
   async function lookUp(event: SyntheticEvent): Promise<void> {
     event.preventDefault();
+    const query = lookupInput.trim();
+    if (!query) return;
     const generation = ++lookupGeneration.current;
     setLooking(true);
     setLookup(null);
@@ -760,14 +762,12 @@ export function App({
       await assertNetwork(provider, config);
       const resolution = { registry: requireContract(config, "QNSRegistry"), provider };
       let result: { label: string; value: string };
-      if (/^(?:[Qq]|0x)[0-9a-fA-F]{128}$/.test(lookupInput)) {
-        const address = canonicalAddress(lookupInput);
+      if (/^(?:[Qq]|0x)[0-9a-fA-F]{128}$/.test(query)) {
+        const address = canonicalAddress(query);
         const name = await verifyReverse(address, resolution);
         result = { label: "Primary name", value: name ?? "No verified primary name" };
       } else {
-        const name = lookupInput.includes(".")
-          ? normalize(lookupInput)
-          : registrationName(lookupInput).name;
+        const name = query.includes(".") ? normalize(query) : registrationName(query).name;
         const address = await resolveName(name, resolution);
         result = { label: name, value: address ?? "No address record" };
       }

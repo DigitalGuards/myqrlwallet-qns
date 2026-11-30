@@ -216,7 +216,13 @@ export async function listOwnedNames(
     { address: registry, topics: [transferTopic] },
   ];
   const cache = options.cache;
-  const key = JSON.stringify([config.network, config.chainId, deploymentBlock, filters]);
+  const key = JSON.stringify([
+    config.network,
+    config.chainId,
+    config.genesisHash ?? null,
+    deploymentBlock,
+    filters,
+  ]);
   const held = cache?.state;
   const reusable =
     held?.key === key && Date.now() - held.fullAt <= LOG_CACHE_MAX_AGE_MS ? held : null;
@@ -232,10 +238,19 @@ export async function listOwnedNames(
     signal,
   );
   signal?.throwIfAborted();
-  const [ownership = [], spellings = [], transfers = []] = fresh.map((logs, index) => [
-    ...(reusable?.logs[index] ?? []),
-    ...logs,
-  ]);
+  const combined = fresh.map((logs, index) => [...(reusable?.logs[index] ?? []), ...logs]);
+  // If a lagging RPC serves a head behind the cached boundary, exclude cached logs past head
+  // from this snapshot while keeping them in the cache for later calls.
+  const clamped =
+    reusable && reusable.scanned > head
+      ? combined.map((logs) =>
+          logs.filter((item) => {
+            const block = logBlock(item);
+            return block === null || block <= head;
+          }),
+        )
+      : combined;
+  const [ownership = [], spellings = [], transfers = []] = clamped;
   /** Every .qrl node seen, with its label hash. */
   const labels = new Map<string, string>();
   /** Ownership changes from NewOwner under .qrl and from Transfer, with chain positions. */
@@ -253,14 +268,16 @@ export async function listOwnedNames(
     const topics: unknown[] = item.topics;
     const [signature, node, label] = topics;
     if (
-      signature !== eventTopic ||
-      node !== parentTopic ||
+      typeof signature !== "string" ||
+      signature.toLowerCase() !== eventTopic ||
+      typeof node !== "string" ||
+      node.toLowerCase() !== parentTopic ||
       !isHexBytes(label) ||
       label.length !== 130 ||
       label.slice(66) !== "0".repeat(64)
     )
       throw new Error("Invalid native ownership topics");
-    const labelHash = label.slice(0, 66);
+    const labelHash = label.slice(0, 66).toLowerCase();
     const child = subnode(parent, labelHash);
     labels.set(child, labelHash);
     changes.push({ node: child, owner: decodeOwner(item.data), ...logPosition(item) });
@@ -278,19 +295,24 @@ export async function listOwnedNames(
     const topics: unknown[] = item.topics;
     const [signature, node] = topics;
     if (
-      signature !== transferTopic ||
+      typeof signature !== "string" ||
+      signature.toLowerCase() !== transferTopic ||
       !isHexBytes(node) ||
       node.length !== 130 ||
       node.slice(66) !== "0".repeat(64)
     )
       throw new Error("Invalid native transfer topics");
-    changes.push({ node: node.slice(0, 66), owner: decodeOwner(item.data), ...logPosition(item) });
+    changes.push({
+      node: node.slice(0, 66).toLowerCase(),
+      owner: decodeOwner(item.data),
+      ...logPosition(item),
+    });
   }
   // The cache takes the logs only after every ownership and transfer log has passed validation
   // and every block number is readable, so one bad answer cannot stay in it.
   let pending: CachedScan | null = null;
   if (cache) {
-    const all = [ownership, spellings, transfers];
+    const all = combined;
     const blocks = all.map((logs) => logs.map(logBlock));
     if (blocks.every((list) => list.every((block) => block !== null))) {
       const scanned = reusable && reusable.scanned > stable ? reusable.scanned : stable;
@@ -324,7 +346,8 @@ export async function listOwnedNames(
     const topics: unknown[] = item.topics;
     const node: unknown = topics[1];
     if (
-      topics[0] !== nameTopic ||
+      typeof topics[0] !== "string" ||
+      topics[0].toLowerCase() !== nameTopic ||
       !isHexBytes(node) ||
       node.length !== 130 ||
       node.slice(66) !== "0".repeat(64)
@@ -332,7 +355,10 @@ export async function listOwnedNames(
       continue;
     try {
       const parsed = registrationName(decodeString(item.data));
-      if (canonicalAddress(item.address) === resolver && parsed.node === node.slice(0, 66))
+      if (
+        canonicalAddress(item.address) === resolver &&
+        parsed.node === node.slice(0, 66).toLowerCase()
+      )
         names.set(parsed.node, parsed.name);
     } catch {
       // Name records are public input. Only normalized hash-matching spellings are hints.

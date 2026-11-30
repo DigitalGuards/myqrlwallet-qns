@@ -70,28 +70,32 @@ function isZeroAddr(addrHex: string): boolean {
 function decodeBytes(returnData: string): Uint8Array {
   if (returnData === "0x" || returnData.length <= 2) return new Uint8Array(0);
   const hex = returnData.slice(2);
-  if (hex.length < ABI_WORD_HEX * 2) return new Uint8Array(0);
-
-  const offset = Number(BigInt(`0x${hex.slice(0, ABI_WORD_HEX)}`));
-  if (!Number.isSafeInteger(offset) || offset < 0) {
-    throw new Error("invalid ABI bytes offset");
-  }
-  const lengthWordStart = offset * 2;
-  const lengthWordEnd = lengthWordStart + ABI_WORD_HEX;
-  if (lengthWordEnd > hex.length) return new Uint8Array(0);
-  const length = Number(BigInt(`0x${hex.slice(lengthWordStart, lengthWordEnd)}`));
-  if (!Number.isSafeInteger(length) || length < 0) {
+  if (hex.length < ABI_WORD_HEX * 2) {
     throw new Error("invalid ABI bytes length");
   }
-  if (length === 0) return new Uint8Array(0);
-  const dataStart = lengthWordEnd;
-  const dataHex = hex.slice(dataStart, dataStart + length * 2);
-  if (dataHex.length !== length * 2) {
-    throw new Error("truncated ABI bytes data");
+
+  const offset = BigInt(`0x${hex.slice(0, ABI_WORD_HEX)}`);
+  if (offset !== BigInt(ABI_WORD_BYTES)) {
+    throw new Error("invalid ABI bytes offset");
+  }
+  const lengthWordStart = ABI_WORD_HEX;
+  const lengthWordEnd = lengthWordStart + ABI_WORD_HEX;
+  const lengthBig = BigInt(`0x${hex.slice(lengthWordStart, lengthWordEnd)}`);
+  const body = hex.slice(lengthWordEnd);
+  const paddedWords = (lengthBig + BigInt(ABI_WORD_BYTES - 1)) / BigInt(ABI_WORD_BYTES);
+  if (
+    lengthBig > BigInt(body.length / 2) ||
+    BigInt(body.length) !== paddedWords * BigInt(ABI_WORD_HEX)
+  ) {
+    throw new Error("invalid ABI bytes length");
+  }
+  const length = Number(lengthBig);
+  if (/[^0]/.test(body.slice(length * 2))) {
+    throw new Error("invalid ABI bytes padding");
   }
   const out = new Uint8Array(length);
   for (let i = 0; i < length; i++) {
-    out[i] = parseInt(dataHex.slice(i * 2, i * 2 + 2), 16);
+    out[i] = parseInt(body.slice(i * 2, i * 2 + 2), 16);
   }
   return out;
 }
@@ -111,7 +115,7 @@ function decodeAddress(returnData: string): string {
 /// Decode an ABI-encoded `string` return value, using the same wire format as bytes.
 function decodeString(returnData: string): string {
   const bytes = decodeBytes(returnData);
-  return new TextDecoder().decode(bytes);
+  return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
 }
 
 function stripAddrPrefix(addr: string): string {

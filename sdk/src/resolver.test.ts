@@ -189,4 +189,24 @@ describe("QNS resolver provider compatibility", () => {
       lookupAddress(`Q${"a".repeat(40)}`, { registry: REGISTRY, provider }),
     ).rejects.toThrow("expected 64-byte address hex");
   });
+
+  it("rejects malformed ABI string responses and invalid UTF-8 in lookupAddress", async () => {
+    const validBody = Buffer.from("alice.qrl", "utf8").toString("hex");
+    const cases: [string, string][] = [
+      ["short response", "0x1234"],
+      ["bad offset", `0x${word(128)}${word(0)}`],
+      ["non-zero padding", `0x${word(64)}${word(9)}${validBody}${"00".repeat(54)}ff`],
+      ["invalid UTF-8", `0x${word(64)}${word(2)}fffe${"00".repeat(62)}`],
+    ];
+    for (const [, response] of cases) {
+      let call = 0;
+      const provider: RpcProvider = {
+        request() {
+          call += 1;
+          return Promise.resolve(call === 1 ? `0x${RESOLVER_HEX}` : response);
+        },
+      };
+      await expect(lookupAddress(ACCOUNT, { registry: REGISTRY, provider })).rejects.toThrow();
+    }
+  });
 });

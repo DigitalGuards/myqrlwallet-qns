@@ -378,4 +378,39 @@ describe("name state recovery", () => {
       ).toEqual(steps.slice(completed));
     },
   );
+
+  it("re-checks the receipt before reporting a nonce replacement race", async () => {
+    class MiningRaceChain extends RecoveryChain {
+      receiptCalls = 0;
+      override request(args: Parameters<MockChain["request"]>[0]): Promise<unknown> {
+        if (args.method === "qrl_getTransactionReceipt") {
+          this.receiptCalls++;
+          // First poll misses the newly mined block; by the nonce check and second poll it is mined.
+          this.mined = this.receiptCalls >= 2;
+        }
+        return super.request(args);
+      }
+    }
+    const provider = new MiningRaceChain();
+    provider.confirmedNonce = 8n;
+    expect(
+      await checkRegistrationTransaction("alice", ACCOUNT, pending, { config, provider }),
+    ).toBe("confirmed");
+    expect(provider.receiptCalls).toBe(2);
+  });
+
+  it("accepts mixed-case transaction hashes across receipt verification", async () => {
+    const upperHash = `0x${"D".repeat(64)}`;
+    const provider = new RecoveryChain();
+    provider.mined = true;
+    const mixedPending: TransactionUpdate = {
+      step: "register",
+      status: "unconfirmed",
+      hash: upperHash,
+      nonce: "0x7",
+    };
+    expect(
+      await checkRegistrationTransaction("alice", ACCOUNT, mixedPending, { config, provider }),
+    ).toBe("confirmed");
+  });
 });
