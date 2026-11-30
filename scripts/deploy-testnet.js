@@ -118,8 +118,22 @@ function subnode(parentNode, label, web3) {
 
 function saveConfigAtomic(configPath, config) {
     const tmpPath = `${configPath}.tmp`;
-    fs.writeFileSync(tmpPath, JSON.stringify(config, null, 2) + "\n");
-    fs.renameSync(tmpPath, configPath);
+    // Keep the mode an operator chose; a new file starts private.
+    const mode = fs.existsSync(configPath) ? fs.statSync(configPath).mode & 0o777 : 0o600;
+    let fd;
+    try {
+        fd = fs.openSync(tmpPath, "w", mode);
+        fs.fchmodSync(fd, mode);
+        fs.writeSync(fd, JSON.stringify(config, null, 2) + "\n");
+        fs.fsyncSync(fd);
+        fs.closeSync(fd);
+        fd = undefined;
+        fs.renameSync(tmpPath, configPath);
+    } catch (error) {
+        if (fd !== undefined) fs.closeSync(fd);
+        fs.rmSync(tmpPath, { force: true });
+        throw error;
+    }
 }
 
 async function main() {
@@ -173,11 +187,6 @@ async function main() {
     console.log(`TLD namehash:  ${tldNode}`);
 
     // Prepare incremental persistence so a mid-deployment failure preserves deployed addresses.
-    const previousContracts =
-        config.contracts && Object.values(config.contracts).some(Boolean)
-            ? config.contracts
-            : undefined;
-    if (previousContracts) config.previousContracts = previousContracts;
     config.contracts = {
         QNSRegistry: null,
         Root: null,
@@ -339,4 +348,4 @@ if (require.main === module) {
     });
 }
 
-module.exports = { main };
+module.exports = { main, saveConfigAtomic };

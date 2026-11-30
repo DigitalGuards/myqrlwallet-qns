@@ -15,7 +15,7 @@ async function loadDeploymentConfig(configPath) {
     const value = JSON.parse(fs.readFileSync(configPath, "utf8"));
     const config = parseNetworkConfig(value);
     if (Object.values(config.contracts).some((address) => address !== null)) {
-        throw new Error("This configuration already has deployed contracts. Preserve it and select a fresh configuration for a new deployment.");
+        throw new Error("This configuration already has deployed contracts. Keep it as the record of what was deployed and start again from the example under a new, ignored name in config/.");
     }
     return { ...value, ...config };
 }

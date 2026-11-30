@@ -17,7 +17,15 @@ if [[ -n "${HYPERION_Z3_LIBRARY_DIR:-}" ]]; then
     export LD_LIBRARY_PATH="${HYPERION_Z3_LIBRARY_DIR}${LD_LIBRARY_PATH:+:${LD_LIBRARY_PATH}}"
 fi
 
-formal_version="$("${compiler}" --version | rg -o 'Version: .*' | head -n 1 || true)"
+version_status=0
+version_output="$("${compiler}" --version 2>&1)" || version_status=$?
+if [[ "${version_status}" -ne 0 ]]; then
+    echo "Formal compiler could not be started (exit ${version_status}): ${compiler}" >&2
+    printf '%s\n' "${version_output}" >&2
+    echo "Check the compiler's shared libraries (for example Z3) and set HYPERION_Z3_LIBRARY_DIR if needed." >&2
+    exit 1
+fi
+formal_version="$(printf '%s\n' "${version_output}" | rg -o 'Version: .*' | head -n 1 || true)"
 pinned_commit="$(rg -o '"hyperionCommit": "[0-9a-f]{40}"' "${repo_root}/config/hyperion-toolchain.json" | rg -o '[0-9a-f]{40}' || true)"
 formal_commit="$(printf '%s\n' "${formal_version}" | rg -o '\+commit\.[0-9a-f]{8,40}' | head -n 1 || true)"
 formal_commit="${formal_commit#+commit.}"

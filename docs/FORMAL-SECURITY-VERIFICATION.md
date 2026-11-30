@@ -33,7 +33,7 @@ The trusted computing base contains:
 
 ## Proof method
 
-Hyperion was rebuilt with `USE_Z3=ON` against Z3 4.12.1. The proof command uses the CHC engine, selects the intended harness contract, enables every safety target, prints every proved target, and fails if any target is unsafe, unproved, unsupported, missing, or unexpectedly added.
+Hyperion was rebuilt with `USE_Z3=ON` against Z3 4.12.1. The proof compiler must be built from the pinned Hyperion commit (`hyperionCommit` in `config/hyperion-toolchain.json`) in a clean source tree. A build from a modified tree carries a `.mod` suffix in its version, and `scripts/verify-formal.sh` refuses it. The proof command uses the CHC engine, selects the intended harness contract, enables every safety target, prints every proved target, and fails if any target is unsafe, unproved, unsupported, missing, or unexpectedly added.
 
 Run:
 
@@ -166,7 +166,7 @@ QNS_CONFIG=config/local-qip55.json npm run verify:pq
 QNS_BEHAVIOR=1 QNS_PUBLIC_DEV_ACCOUNT=0 npm run test:behavior
 ```
 
-The formal gate proved 36 CHC targets. Hyperion `0.2.0-develop.2026.8.25+commit.f55de24d.mod.Linux.g++` passed its complete 7,184-test suite, including both new builtin semantics. Six contracts compiled normally and via IR. QNS passed 17 deployment-script tests and 23 SDK tests. The local chain accepted all six deployments. A fresh `.qrl` name passed forward resolution, reverse resolution, and forward confirmation. The PQ verifier passed nine direct and wrapped phases covering the SHAKE256 vector, valid and invalid ML-DSA-87 calls, mutated digest and public key, context lengths 0 and 255, cross-context rejection, and the exact digest boundary. The live behavior suite passed all eight subtests. Both the active go-qrl integration tree and the retained snapshot tree passed `go test ./...` after their activated tracer expectations were reconciled.
+The recorded figures below are from the run of 2026-08-26 with an earlier toolchain, which the current formal gate refuses (its build carries `.mod` and is not the pinned commit). No run with the pinned commit is recorded here. The formal gate proved 36 CHC targets. Hyperion `0.2.0-develop.2026.8.25+commit.f55de24d.mod.Linux.g++` passed its complete 7,184-test suite, including both new builtin semantics. Six contracts compiled normally and via IR. QNS passed 17 deployment-script tests and 23 SDK tests. The local chain accepted all six deployments. A fresh `.qrl` name passed forward resolution, reverse resolution, and forward confirmation. The PQ verifier passed nine direct and wrapped phases covering the SHAKE256 vector, valid and invalid ML-DSA-87 calls, mutated digest and public key, context lengths 0 and 255, cross-context rejection, and the exact digest boundary. The live behavior suite passed all eight subtests. Both the active go-qrl integration tree and the retained snapshot tree passed `go test ./...` after their activated tracer expectations were reconciled.
 
 The local composition used chain ID `3151908`, `qrl2PQPrecompilesTime: 0`, exact source and image labels, and loopback-only ephemeral Kurtosis mappings. Block height advanced from 96 to 98 during the final health probe. The deployment record remains local and ignored. The validated enclave and its stable RPC proxy were stopped after validation to release host resources; the stopped enclave record remains available for inspection.
 

@@ -41,6 +41,25 @@ test("verify-formal rejects a compiler built from another commit or modified tre
     assert.match(dirty.stderr, /modified source tree/);
 });
 
+test("verify-formal reports a compiler that cannot start instead of a commit mismatch", { skip: skipNoRg }, () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "qns-formal-start-"));
+    try {
+        const compiler = path.join(dir, "hypc");
+        fs.writeFileSync(compiler, "#!/bin/sh\necho 'error while loading shared libraries: libz3.so' >&2\nexit 127\n", { mode: 0o755 });
+        const result = spawnSync("bash", [script], {
+            cwd: root,
+            encoding: "utf8",
+            env: { ...process.env, HYPERION_FORMAL_COMPILER: compiler },
+        });
+        assert.equal(result.status, 1);
+        assert.match(result.stderr, /could not be started \(exit 127\)/);
+        assert.match(result.stderr, /libz3\.so/);
+        assert.doesNotMatch(result.stderr, /differs from the pinned/);
+    } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+    }
+});
+
 test("verify-formal removes temporary proof output files on failure", { skip: skipNoRg }, () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "qns-formal-tmp-"));
     try {

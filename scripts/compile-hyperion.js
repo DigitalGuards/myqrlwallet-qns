@@ -25,7 +25,8 @@ const artifactsDir = path.join(repoRoot, "build", "hyperion");
 const DEFAULT_COMPILER_COMMAND = path.join(repoRoot, "..", "hyperion", "build", "hypc", "hypc");
 const COMPILER_ENV_KEYS = ["PATH", "LD_LIBRARY_PATH", "TMPDIR", "TMP", "TEMP", "LC_ALL", "LANG"];
 
-// Run hypc with a minimal environment so secrets such as TESTNET_SEED never reach the compiler.
+// Run hypc with an allowlisted environment so secrets such as TESTNET_SEED never reach the compiler.
+// The allowlist covers the compile and lint scripts. The semantic runner and the formal script still pass the full environment.
 function compilerEnv(env = process.env) {
     const clean = {};
     for (const key of COMPILER_ENV_KEYS) {
