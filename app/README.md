@@ -50,7 +50,7 @@ One code base builds two sites. Build-time settings select the site identity. `a
   - `VITE_PARTNER_LINE`: replaces the partner line in the footer and About (up to 240 characters). The default names DigitalGuards and MyQRLWallet.
   - `VITE_MAINNET_LINE`: replaces "Mainnet rules will be published before launch." in the About section (up to 240 characters).
   - `VITE_HERO_LINE`: a quiet line under the hero sentence (up to 240 characters). Absent by default.
-  - `VITE_PARTNER_LINK`: one extra link in the About section and the footer, written `Label|https://host/`. The label is plain text of up to 40 characters, and the URL must be https without credentials. Absent by default.
+  - `VITE_PARTNER_LINK`: one extra link in the About section and the footer, written `Label|https://host/`. The label is plain text of up to 40 characters, and the URL must be https without credentials. Absent by default. The footer of the `dotqrl` site always links https://www.theqrl.org/ (label `theqrl.org`). When the extra link points to theqrl.org itself (with or without `www.`, any path or port), the fixed link is left out, so the footer has one link per site; a subdomain such as `docs.theqrl.org` is a site of its own.
 
 The `dotqrl` site has one look: `styles/dotqrl.css` holds the structure and `styles/look.css` the colour and type tokens. It follows the system light or dark setting through CSS only. Headers for `dotqrl.com` are in `app/deploy/dotqrl.com.headers.md`.
 
