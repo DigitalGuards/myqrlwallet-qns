@@ -72,7 +72,76 @@ export const OWNED_NAME_CHECKS = 500;
  */
 export const LOGLESS_HINT_CHECKS = 25;
 
+/**
+ * Blocks re-read on every call when the node reports no finalized block. Chain finality takes
+ * two epochs; the public test network finalizes about 22 blocks behind the head at 60 second
+ * slots, so a tail of 128 blocks stays well inside the window where a reorganisation can occur.
+ */
+export const LOG_TAIL_BLOCKS = 128n;
+
+/** A cache last filled by a full scan this long ago is read in full again. */
+export const LOG_CACHE_MAX_AGE_MS = 10 * 60 * 1000;
+
+interface CachedScan {
+  key: string;
+  /** When a full scan last filled this cache (milliseconds since the epoch). */
+  fullAt: number;
+  /** Last block whose logs are held; every later block is read again. */
+  scanned: bigint;
+  logs: unknown[][];
+}
+
+/**
+ * In-memory ownership logs for one network, registry, resolver, deployment block and filter
+ * set. The caller creates it and passes it to every listOwnedNames call for that setup. It is
+ * filled only by a complete scan, and a call whose setup differs reads everything itself.
+ *
+ * Logs only propose candidates. Ownership is always read on chain with owner() at the snapshot
+ * block, so a wrong log answer can hide a name until the next full scan and can never show a
+ * wrong owner. A full scan runs again once LOG_CACHE_MAX_AGE_MS has passed since the last one,
+ * and after clear().
+ */
+export class OwnedLogCache {
+  /** @internal */
+  state: CachedScan | null = null;
+  /** Drops every held log, so the next call reads all blocks. */
+  clear(): void {
+    this.state = null;
+  }
+}
+
+function logBlock(item: unknown): bigint | null {
+  try {
+    return isRecord(item) ? quantity(item.blockNumber) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The newest block whose logs can no longer change: finalized, else a fixed tail behind head. */
+async function stableBlock(provider: RpcProvider, head: bigint): Promise<bigint> {
+  let boundary = head > LOG_TAIL_BLOCKS ? head - LOG_TAIL_BLOCKS : 0n;
+  try {
+    const block = await provider.request({
+      method: "qrl_getBlockByNumber",
+      params: ["finalized", false],
+    });
+    if (isRecord(block)) {
+      const finalized = quantity(block.number);
+      if (finalized <= head) boundary = finalized;
+    }
+  } catch {
+    // A node without the finalized tag keeps the fixed tail.
+  }
+  return boundary;
+}
+
 export interface OwnedNameOptions {
+  /**
+   * Logs from earlier calls. The first call with a cache reads every block; later calls read
+   * the blocks after the last stable one, plus the unstable tail again.
+   */
+  cache?: OwnedLogCache;
   /** Most candidates verified with an owner() call; see the candidate order in listOwnedNames. */
   limit?: number;
   /** Called with the number of names from the account's ownership logs left unchecked at the limit. */
@@ -141,18 +210,32 @@ export async function listOwnedNames(
   const deploymentBlock = config.deploymentBlock ?? 1;
   if (!Number.isSafeInteger(deploymentBlock) || deploymentBlock <= 0)
     throw new Error("Deployment block must be a positive integer");
-  const [ownership = [], spellings = [], transfers = []] = await scanLogs(
+  const filters = [
+    { address: registry, topics: [eventTopic, parentTopic] },
+    { address: resolver, topics: [nameTopic] },
+    { address: registry, topics: [transferTopic] },
+  ];
+  const cache = options.cache;
+  const key = JSON.stringify([config.network, config.chainId, deploymentBlock, filters]);
+  const held = cache?.state;
+  const reusable =
+    held?.key === key && Date.now() - held.fullAt <= LOG_CACHE_MAX_AGE_MS ? held : null;
+  const first = BigInt(deploymentBlock);
+  // Read before the scan: only blocks final when the scan started can be kept.
+  const stable = cache ? await stableBlock(provider, head) : 0n;
+  signal?.throwIfAborted();
+  const fresh = await scanLogs(
     provider,
-    [
-      { address: registry, topics: [eventTopic, parentTopic] },
-      { address: resolver, topics: [nameTopic] },
-      { address: registry, topics: [transferTopic] },
-    ],
-    BigInt(deploymentBlock),
+    filters,
+    reusable ? reusable.scanned + 1n : first,
     head,
     signal,
   );
   signal?.throwIfAborted();
+  const [ownership = [], spellings = [], transfers = []] = fresh.map((logs, index) => [
+    ...(reusable?.logs[index] ?? []),
+    ...logs,
+  ]);
   /** Every .qrl node seen, with its label hash. */
   const labels = new Map<string, string>();
   /** Ownership changes from NewOwner under .qrl and from Transfer, with chain positions. */
@@ -202,6 +285,24 @@ export async function listOwnedNames(
     )
       throw new Error("Invalid native transfer topics");
     changes.push({ node: node.slice(0, 66), owner: decodeOwner(item.data), ...logPosition(item) });
+  }
+  // The cache takes the logs only after every ownership and transfer log has passed validation
+  // and every block number is readable, so one bad answer cannot stay in it.
+  let pending: CachedScan | null = null;
+  if (cache) {
+    const all = [ownership, spellings, transfers];
+    const blocks = all.map((logs) => logs.map(logBlock));
+    if (blocks.every((list) => list.every((block) => block !== null))) {
+      const scanned = reusable && reusable.scanned > stable ? reusable.scanned : stable;
+      pending = {
+        key,
+        fullAt: reusable ? reusable.fullAt : Date.now(),
+        scanned: scanned < first ? first - 1n : scanned,
+        logs: all.map((logs, index) =>
+          logs.filter((_, at) => (blocks[index]?.[at] ?? scanned + 1n) <= scanned),
+        ),
+      };
+    }
   }
   // The last ownership change of each node, in chain order (block, then log index).
   changes.sort((a, b) =>
@@ -318,5 +419,14 @@ export async function listOwnedNames(
   }
   signal?.throwIfAborted();
   await assertNetwork(provider, config);
+  // Written last, and never over a higher boundary that a call sharing the cache stored first.
+  const current = cache?.state;
+  if (
+    cache &&
+    pending &&
+    !signal?.aborted &&
+    !(current?.key === key && current.scanned > pending.scanned)
+  )
+    cache.state = pending;
   return result.sort((a, b) => (a.name ?? a.node).localeCompare(b.name ?? b.node));
 }

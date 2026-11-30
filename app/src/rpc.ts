@@ -10,18 +10,65 @@ export function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : "The request failed. Please try again.";
 }
 
+/** Retries after HTTP 429, each waiting as the answer says, capped per wait and in total. */
+export const RATE_LIMIT_RETRIES = 3;
+export const RATE_LIMIT_MAX_WAIT_MS = 30_000;
+/** Time across all attempts of one request: enough to wait out one per-minute window. */
+export const RATE_LIMIT_TOTAL_MS = 75_000;
+const RATE_LIMIT_BASE_WAIT_MS = 1_000;
+
+function seconds(value: string | null): number | null {
+  if (value === null || !/^\d+$/.test(value.trim())) return null;
+  return Number(value.trim()) * 1000;
+}
+
+/** Retry-After as seconds or as an HTTP date; unreadable values are ignored. */
+function retryAfter(value: string | null): number | null {
+  const delta = seconds(value);
+  if (delta !== null || value === null) return delta;
+  const at = Date.parse(value);
+  return Number.isNaN(at) ? null : at - Date.now();
+}
+
+/**
+ * Retry-After when present. RateLimit-Reset applies only when the window is used up
+ * (RateLimit-Remaining is 0): the concurrency guard refuses without Retry-After while the
+ * per-minute counter still has room, and clears within a second. Otherwise a short wait that
+ * grows a little with each retry. Every wait is at least the base wait and at most the cap.
+ */
+function rateLimitWait(response: Response, retry: number): number {
+  const exhausted = seconds(response.headers.get("RateLimit-Remaining")) === 0;
+  const wait =
+    retryAfter(response.headers.get("Retry-After")) ??
+    (exhausted ? seconds(response.headers.get("RateLimit-Reset")) : null) ??
+    RATE_LIMIT_BASE_WAIT_MS * (retry + 1);
+  return Math.min(Math.max(wait, RATE_LIMIT_BASE_WAIT_MS), RATE_LIMIT_MAX_WAIT_MS);
+}
+
 export function httpProvider(url: string): RpcProvider {
   let id = 0;
   return {
     async request({ method, params = [] }) {
       const requestId = ++id;
-      const response = await fetch(url, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ jsonrpc: "2.0", id: requestId, method, params }),
-        signal: AbortSignal.timeout(20_000),
-        credentials: "omit",
-      });
+      const send = () =>
+        fetch(url, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ jsonrpc: "2.0", id: requestId, method, params }),
+          signal: AbortSignal.timeout(20_000),
+          credentials: "omit",
+        });
+      const started = Date.now();
+      let response = await send();
+      // A fetch that rejects (timeout or abort) throws out of send and is never retried.
+      for (let retry = 0; response.status === 429 && retry < RATE_LIMIT_RETRIES; retry++) {
+        const wait = rateLimitWait(response, retry);
+        // The last answer goes through the usual error handling when the next wait would pass the limit.
+        if (Date.now() - started + wait > RATE_LIMIT_TOTAL_MS) break;
+        await response.body?.cancel().catch(() => undefined);
+        await new Promise((resolve) => setTimeout(resolve, wait));
+        response = await send();
+      }
       let body: unknown;
       try {
         body = await response.json();
