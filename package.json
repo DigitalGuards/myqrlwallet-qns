@@ -2,7 +2,7 @@
   "name": "myqrlwallet-qns",
   "version": "0.2.0-alpha.0",
   "private": true,
-  "description": "QRL Name Service, post-quantum port of ENS to QRL Zond",
+  "description": "QRL Name Service, post-quantum port of ENS to QRL 2.0",
   "scripts": {
     "compile": "node scripts/compile-hyperion.js",
     "test": "npm run compile && npm run lint:contracts && npm run test:semantic && npm run test:scripts && npm run sdk:typecheck && npm run sdk:test",

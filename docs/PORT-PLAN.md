@@ -1,5 +1,7 @@
 # QNS QRL 2.0 port plan
 
+Status, 30 November 2026: the QNS contracts are deployed on a QRL 2.0 test network with chain ID `3151909`, and the registration app is live at https://dotqrl.com. The QIP draft is open as [theQRL/qips pull request 46](https://github.com/theQRL/qips/pull/46). The plan below is the original migration plan.
+
 ## Objective
 
 Move QNS from the legacy 20-byte Testnet V2 deployment to a Hyperion-only QRL 2.0 stack with native 64-byte addresses and post-quantum contract verification primitives.
@@ -39,3 +41,5 @@ Move QNS from the legacy 20-byte Testnet V2 deployment to a Hyperion-only QRL 2.
 ## Delivery boundary
 
 The QIP draft remains local for community review. No public testnet deployment or QIP submission should occur until reviewers accept the interface, slot allocation, gas schedule, and activation plan.
+
+Status, 30 November 2026: the draft was submitted for review as theQRL/qips pull request 46, which is still open, and QNS runs on a QRL 2.0 test network with chain ID `3151909`. Reviewers have not yet accepted the interface, slot allocation, gas schedule or activation plan.

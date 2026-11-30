@@ -1,5 +1,7 @@
 # QNS roadmap
 
+Status, 30 November 2026: the QNS contracts are deployed on a QRL 2.0 test network with chain ID `3151909`, and the registration app is live at https://dotqrl.com. The QIP draft is open as [theQRL/qips pull request 46](https://github.com/theQRL/qips/pull/46). There is no mainnet deployment. Items below are unchanged unless they carry a note of that date.
+
 Updated 2026-08-26.
 
 ## QRL 2.0 foundation
@@ -34,11 +36,11 @@ Updated 2026-08-26.
 
 ## Governance and deployment
 
-- [ ] Community review of the precompile QIP draft.
+- [ ] Community review of the precompile QIP draft. (30 November 2026: under review as theQRL/qips pull request 46.)
 - [ ] Core-team review of slots and gas. Genesis activation is implemented for the next testnet.
-- [ ] QIP submission after reviewer approval.
-- [ ] Fresh deployment on the public 64-byte testnet.
+- [ ] QIP submission after reviewer approval. (30 November 2026: the draft is submitted as theQRL/qips pull request 46 and still open.)
+- [ ] Fresh deployment on the public 64-byte testnet. (30 November 2026: deployed on a QRL 2.0 test network with chain ID `3151909`.)
 - [ ] Wallet and explorer integration.
 - [ ] Mainnet deployment after chain ID and `.qrl` governance are final.
 
-The legacy addresses in `config/testnet.json` are historical and will not be reused on the 64-byte chain.
+The legacy Testnet V2 addresses are historical, are kept out of version control, and will not be reused on the 64-byte chain.

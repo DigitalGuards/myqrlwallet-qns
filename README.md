@@ -265,7 +265,7 @@ On 2026-08-26 the full local flow ran on a network with chain ID `3151908`: six 
 - [`docs/security-review-2026-08-23-qrl2/`](docs/security-review-2026-08-23-qrl2/): the internal review of the QRL 2.0 port.
 - [`docs/DEPLOYMENT-GOVERNANCE.md`](docs/DEPLOYMENT-GOVERNANCE.md): administrative powers, the handoff and the power check.
 - [`docs/LINT-CENSUS.md`](docs/LINT-CENSUS.md): the TypeScript lint setup and census.
-- [`docs/ROADMAP.md`](docs/ROADMAP.md), [`docs/OPEN-QUESTIONS.md`](docs/OPEN-QUESTIONS.md), [`docs/PORT-PLAN.md`](docs/PORT-PLAN.md): direction, open decisions and the migration plan. All three predate the test-network deployment and the QIP submission.
+- [`docs/ROADMAP.md`](docs/ROADMAP.md), [`docs/OPEN-QUESTIONS.md`](docs/OPEN-QUESTIONS.md), [`docs/PORT-PLAN.md`](docs/PORT-PLAN.md): direction, open decisions and the migration plan. Each opens with a status note of 30 November 2026; the text below it predates the test-network deployment and the QIP submission.
 - [`contracts/hyperion/README.md`](contracts/hyperion/README.md), [`contracts/hyperion/vendored/README.md`](contracts/hyperion/vendored/README.md), [`contracts/hyperion/vendored/DIFFS.md`](contracts/hyperion/vendored/DIFFS.md): the contract tree, the ENS pin and every upstream difference.
 - [`sdk/README.md`](sdk/README.md) and [`app/README.md`](app/README.md): the SDK and the registration app.
 

@@ -1,7 +1,7 @@
 {
   "name": "@qns/sdk",
   "version": "0.2.0-alpha.0",
-  "description": "QRL Name Service client SDK for forward/reverse resolution on QRL Zond",
+  "description": "QRL Name Service client SDK for forward/reverse resolution on QRL 2.0",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
   "type": "module",
