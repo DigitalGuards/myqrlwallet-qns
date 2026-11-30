@@ -10,7 +10,10 @@ const {
 } = require("@theqrl/mldsa87");
 
 const CANONICAL_TRUE = `0x${"00".repeat(63)}01`;
+const CANONICAL_FALSE = `0x${"00".repeat(64)}`;
+const EMPTY_RETURN = "0x";
 const QNS_CONTEXT = new TextEncoder().encode("QNS-SIGN-v1");
+const WRONG_CONTEXT = new TextEncoder().encode("QNS-SIGN-v2");
 
 function bytesToHex(value) {
     return `0x${Buffer.from(value).toString("hex")}`;
@@ -69,6 +72,36 @@ async function assertQrl2PQPrecompileTarget(web3) {
         if (verifyResult !== CANONICAL_TRUE) {
             throw new Error(`QRL2 ML-DSA-87 slot 3 target probe failed: ${verifyResult}`);
         }
+        const assertRejected = async (label, rejectedFrame) => {
+            const result = await rawCall(web3, 3, bytesToHex(rejectedFrame));
+            if (result !== EMPTY_RETURN && result !== CANONICAL_FALSE) {
+                throw new Error(
+                    `QRL2 ML-DSA-87 slot 3 negative probe (${label}) returned unexpected data: ${result}`
+                );
+            }
+        };
+        const mutatedSignature = signature.slice();
+        mutatedSignature[0] ^= 0x01;
+        await assertRejected(
+            "mutated signature",
+            Buffer.concat([
+                Buffer.from(digest),
+                Buffer.from(publicKey),
+                Buffer.from(mutatedSignature),
+                Buffer.from([QNS_CONTEXT.length]),
+                Buffer.from(QNS_CONTEXT),
+            ])
+        );
+        await assertRejected(
+            "wrong context",
+            Buffer.concat([
+                Buffer.from(digest),
+                Buffer.from(publicKey),
+                Buffer.from(signature),
+                Buffer.from([WRONG_CONTEXT.length]),
+                Buffer.from(WRONG_CONTEXT),
+            ])
+        );
     } finally {
         zeroize(seed);
         zeroize(secretKey);

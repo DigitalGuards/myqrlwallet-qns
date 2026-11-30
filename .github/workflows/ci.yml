@@ -60,6 +60,11 @@ jobs:
       - name: Behavior suite skip path
         run: node --test test/behavior/*.test.js
 
+      - name: Dependency audit
+        run: |
+          npm audit --omit=dev --audit-level=moderate
+          npm audit --audit-level=high
+
   sdk:
     name: SDK (TypeScript)
     runs-on: ubuntu-latest
@@ -97,6 +102,9 @@ jobs:
       - name: Test
         run: npm test
         if: ${{ hashFiles('sdk/src/**/*.test.ts') != '' }}
+
+      - name: SDK dependency audit
+        run: npm audit --omit=dev --audit-level=moderate
 
   app:
     name: Registration app
@@ -136,5 +144,15 @@ jobs:
       - name: Test
         run: npm --prefix app test
 
-      - name: Build
+      - name: Build (names)
         run: npm --prefix app run build
+
+      - name: Build (dotqrl)
+        env:
+          VITE_SITE: dotqrl
+        run: npm --prefix app run build
+
+      - name: App dependency audit
+        run: |
+          npm --prefix app audit --omit=dev --audit-level=moderate
+          npm --prefix app audit --audit-level=high

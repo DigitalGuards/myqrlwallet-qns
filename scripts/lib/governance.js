@@ -94,7 +94,8 @@ function governancePolicy(config, sdk, { requireHandoff = false } = {}) {
         if (Object.hasOwn(topLevelOwners, hash)) throw new Error("Duplicate powerCheck.topLevelOwners labelhash");
         topLevelOwners[hash] = sdk.canonicalAddress(owner);
     }
-    return { contracts, deployer, handoff, controllerMode, candidates, reverseControllers, fromBlock, labels, topLevelOwners };
+    const baseNodeWord = `0x${sdk.abi.bytes32Word(sdk.nodeToHex(sdk.namehash("qrl")))}`;
+    return { contracts, deployer, handoff, controllerMode, candidates, reverseControllers, fromBlock, labels, topLevelOwners, baseNodeWord };
 }
 
 async function assertGovernanceNetwork(web3, config) {
@@ -214,6 +215,15 @@ async function readPowerState(web3, policy, sdk, { cache = createScanCache(), mi
     };
     const trustedReverseRegistrar = await address("QRLPublicResolver", "trustedReverseRegistrar()");
     const defaultResolver = await address("ReverseRegistrar", "defaultResolver()");
+    const pointers = {};
+    for (const name of ["Root", "FIFSQRLRegistrar", "ReverseRegistrar", "QRLPublicResolver"]) {
+        pointers[name] = await address(name, "qns()");
+    }
+    const baseNodeRaw = await read("FIFSQRLRegistrar", "baseNode()");
+    if (typeof baseNodeRaw !== "string" || !/^0x[0-9a-fA-F]{128}$/.test(baseNodeRaw)) {
+        throw new Error("Invalid FIFSQRLRegistrar.baseNode() response");
+    }
+    const baseNode = baseNodeRaw.toLowerCase();
     const controllers = {};
     const common = [policy.deployer, policy.handoff?.finalOwner, ...Object.values(owners),
         ...Object.values(nodes), ...Object.values(topLevelOwners), ...Object.values(policy.contracts)].filter(Boolean);
@@ -230,16 +240,16 @@ async function readPowerState(web3, policy, sdk, { cache = createScanCache(), mi
     }
     const code = {};
     const holders = new Set([...Object.values(owners), ...Object.values(nodes), trustedReverseRegistrar,
-        defaultResolver, ...Object.values(policy.contracts), ...Object.values(topLevelOwners),
+        defaultResolver, ...Object.values(pointers), ...Object.values(policy.contracts), ...Object.values(topLevelOwners),
         ...Object.values(controllers).flatMap((entries) => Object.keys(entries))]);
     for (const holder of holders) {
         const bytes = await web3.qrl.getCode(holder, block);
         if (typeof bytes !== "string" || !/^0x(?:[0-9a-fA-F]{2})*$/.test(bytes)) {
             throw new Error(`Invalid code response for ${holder}`);
         }
-        code[holder] = bytes.length > 2;
+        code[holder] = bytes.length > 2 && !/^0x0+$/.test(bytes);
     }
-    return { block, owners, controllers, nodes, topLevelOwners, locks, trustedReverseRegistrar, defaultResolver, code,
+    return { block, owners, controllers, nodes, topLevelOwners, locks, trustedReverseRegistrar, defaultResolver, pointers, baseNode, code,
         coverage: policy.controllerMode === "events"
             ? `ControllerChanged and top-level NewOwner history from block ${policy.fromBlock} through ${head}; snapshot mapping probes and positive controls`
             : "Configured controller lists and top-level labels plus known holders only; unlisted controllers and top-level labels may exist" };

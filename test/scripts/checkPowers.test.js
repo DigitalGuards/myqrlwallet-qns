@@ -186,3 +186,30 @@ test("power-check CLI sets nonzero status for alpha violations and zero for repo
     assert.equal(fixture.writes.length, 0);
     await assert.rejects(cli.main(["--reportonly"]), /Usage/);
 });
+
+test("rejects miswired qns() pointers, wrong baseNode, missing verifier code, and all-zero code", async () => {
+    for (const contract of ["Root", "FIFSQRLRegistrar", "ReverseRegistrar", "QRLPublicResolver"]) {
+        const fixture = await governanceMock({ complete: true });
+        fixture.state.pointers[contract] = OTHER;
+        const report = await check(fixture);
+        assert.equal(report.exitCode, 1);
+        assert.ok(has(report, `${contract}.qns`, "UNEXPECTED_HOLDER"), contract);
+    }
+    const wrongBase = await governanceMock({ complete: true });
+    wrongBase.state.baseNode = `0x${"99".repeat(32)}`;
+    const baseReport = await check(wrongBase);
+    assert.equal(baseReport.exitCode, 1);
+    assert.ok(has(baseReport, "FIFSQRLRegistrar.baseNode", "WIRING_MISMATCH"));
+
+    const missingVerifier = await governanceMock({ complete: true });
+    delete missingVerifier.state.code[CONTRACTS.QRLSignatureVerifier];
+    const verifierReport = await check(missingVerifier);
+    assert.equal(verifierReport.exitCode, 1);
+    assert.ok(has(verifierReport, "QRLSignatureVerifier.code", "NO_CODE"));
+
+    const zeroCode = await governanceMock({ complete: true });
+    zeroCode.state.code[FINAL] = "0x00";
+    const zeroReport = await check(zeroCode);
+    assert.equal(zeroReport.exitCode, 1);
+    assert.ok(has(zeroReport, "Root.owner", "NO_CODE"));
+});

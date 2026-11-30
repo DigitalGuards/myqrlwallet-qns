@@ -125,6 +125,86 @@ test("deploys all six contracts, wires forward and reverse, and writes app confi
     assert.ok(Object.values(written.contracts).every((address) => /^Q[0-9a-f]{128}$/.test(address)));
 });
 
+test("persists already-deployed contract addresses atomically when a later deployment step fails", async (t) => {
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), "qns-deploy-partial-"));
+    t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+    const file = path.join(directory, "testnet-v3.json");
+    fs.copyFileSync(path.resolve(__dirname, "../../config/testnet-v3.example.json"), file);
+    const sourceFile = path.resolve(__dirname, "../../scripts/deploy-testnet.js");
+    const realRequire = createRequire(sourceFile);
+    const names = ["QNSRegistry", "Root", "FIFSQRLRegistrar", "ReverseRegistrar", "QRLPublicResolver", "QRLSignatureVerifier"];
+    const account = { address: `Q${"a".repeat(128)}` };
+    class Contract {
+        constructor(abi) {
+            this.name = abi[0].contractName;
+            this.options = { address: `Q${String(names.indexOf(this.name) + 1).repeat(128)}` };
+            this.methods = new Proxy({}, {
+                get: () => () => ({
+                    estimateGas: async () => 100000n,
+                    send: async () => ({ transactionHash: `0x${"f".repeat(64)}` }),
+                }),
+            });
+        }
+        deploy() {
+            return {
+                estimateGas: async () => 1000000n,
+                send: () => {
+                    if (this.name === "FIFSQRLRegistrar") {
+                        return Object.assign(Promise.reject(new Error("simulated mid-deploy rpc timeout")), {
+                            once() {},
+                        });
+                    }
+                    return Object.assign(Promise.resolve(this), {
+                        once(event, handler) {
+                            if (event === "receipt") handler({ blockNumber: 42n });
+                        },
+                    });
+                },
+            };
+        }
+    }
+    class Web3 {
+        constructor() {
+            this.qrl = { Contract, getBalance: async () => 100000000000n, getBlockNumber: async () => 7n };
+            this.utils = { keccak256: realRequire("@theqrl/web3").Web3.utils.keccak256, fromPlanck: () => "100" };
+        }
+    }
+    const moduleMock = { exports: {} };
+    const mockedRequire = (name) => {
+        if (name === "fs") return {
+            ...fs,
+            existsSync: (filePath) => filePath.includes("build/hyperion") || fs.existsSync(filePath),
+            readFileSync: (filePath, encoding) => {
+                if (filePath.endsWith(".abi")) return JSON.stringify([{ contractName: path.basename(filePath, ".abi") }]);
+                if (filePath.endsWith(".bin")) return "60006000";
+                return fs.readFileSync(filePath, encoding);
+            },
+        };
+        if (name === "dotenv") return { config() {} };
+        if (name === "@theqrl/web3") return { Web3 };
+        if (name === "./lib/hyperionArtifacts") return {
+            sha256File: () => "fixture-manifest-hash",
+            validateDeploymentTarget: realRequire(name).validateDeploymentTarget,
+            verifyArtifactManifest: () => ({ contracts: names.map((contractName) => ({ contractName })), target: { name: "qrl2" }, compiler: { version: "mocked" } }),
+        };
+        if (name === "./lib/loadDeployer") return { loadDeployerFromEnvironment: () => account };
+        if (name === "./lib/qrl2Target") return { assertQrl2PQPrecompileTarget: async () => {} };
+        if (name === "./lib/networkIdentity") return { assertNetworkIdentity: async () => 3151909n };
+        return realRequire(name);
+    };
+    vm.runInNewContext(fs.readFileSync(sourceFile, "utf8"), {
+        require: mockedRequire, module: moduleMock, __dirname: path.dirname(sourceFile),
+        process: { env: { QNS_CONFIG: file } }, console: { log() {} },
+    }, { filename: sourceFile });
+    await assert.rejects(() => moduleMock.exports.main(), /simulated mid-deploy rpc timeout/);
+    const written = JSON.parse(fs.readFileSync(file, "utf8"));
+    assert.equal(written.deploymentBlock, 42);
+    assert.equal(written.contracts.QNSRegistry, `Q${"1".repeat(128)}`);
+    assert.equal(written.contracts.Root, `Q${"2".repeat(128)}`);
+    assert.equal(written.contracts.FIFSQRLRegistrar, null);
+    assert.equal(fs.existsSync(`${file}.tmp`), false);
+});
+
 for (const [label, patch] of [
     ["wrong TLD", { tld: "eth" }],
     ["invalid chain", { chainId: 0 }],

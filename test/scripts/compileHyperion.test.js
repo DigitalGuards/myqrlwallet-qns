@@ -6,6 +6,7 @@ const test = require("node:test");
 
 const {
     DEFAULT_COMPILER_COMMAND,
+    compilerEnv,
     ensureCompilerAvailable,
 } = require("../../scripts/compile-hyperion");
 const { sha256File } = require("../../scripts/lib/hyperionArtifacts");
@@ -64,4 +65,14 @@ test("compile preflight rejects a binary hash mismatch", (t) => {
             }),
         /Unreviewed Hyperion compiler binary/
     );
+});
+
+test("compilerEnv strips secrets and unrelated variables while retaining PATH", () => {
+    const clean = compilerEnv({
+        PATH: "/usr/bin",
+        TESTNET_SEED: "secret",
+        AWS_SECRET_ACCESS_KEY: "secret",
+        TMPDIR: "/tmp",
+    });
+    assert.deepEqual(clean, { PATH: "/usr/bin", TMPDIR: "/tmp" });
 });
