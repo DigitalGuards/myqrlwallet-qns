@@ -317,6 +317,22 @@ describe("registration page", () => {
     await section.findByText(ACCOUNT);
     expect(section.getByText(name)).toBeDefined();
   });
+  it("clears the old look-up result and disables the button for whitespace-only input", async () => {
+    const chain = new MockChain();
+    const { name, node } = registrationName("alice.qrl");
+    chain.seed(name, ACCOUNT);
+    chain.resolvers.set(node, config.contracts.QRLPublicResolver ?? "");
+    chain.addresses.set(node, ACCOUNT);
+    await renderConnected(chain);
+    const input = screen.getByLabelText("Name or QRL address");
+    fireEvent.change(input, { target: { value: "alice.qrl" } });
+    fireEvent.click(screen.getByRole("button", { name: "Look up" }));
+    const section = within(screen.getByRole("region", { name: "Find an address or name" }));
+    await section.findByText(ACCOUNT);
+    fireEvent.change(input, { target: { value: "   " } });
+    expect(section.queryByText(ACCOUNT)).toBeNull();
+    expect(screen.getByRole("button", { name: "Look up" })).toHaveProperty("disabled", true);
+  });
   it("can discard a replaced hash and claim again", async () => {
     savePendingClaim(config, {
       name: "alice.qrl",

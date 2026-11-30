@@ -471,8 +471,8 @@ export async function waitForReceipt(
 ): Promise<void> {
   const until = Date.now() + (options.receiptTimeoutMs ?? 600_000);
   let expected = options.expected;
-  const verifyReceipt = async (receipt: unknown): Promise<void> => {
-    if (expected) {
+  const verifyReceipt = async (receipt: unknown, rereadTransaction = true): Promise<void> => {
+    if (expected && rereadTransaction) {
       const nonce = await transactionNonce(hash, expected, options.provider);
       if (nonce !== null) {
         if (expected.nonce !== nonce) options.onNonce?.(nonce);
@@ -526,8 +526,13 @@ export async function waitForReceipt(
           method: "qrl_getTransactionReceipt",
           params: [hash],
         });
-        if (lateReceipt !== null) {
-          await verifyReceipt(lateReceipt);
+        const lateMatches =
+          isRecord(lateReceipt) &&
+          typeof lateReceipt.transactionHash === "string" &&
+          lateReceipt.transactionHash.toLowerCase() === hash.toLowerCase();
+        if (lateMatches) {
+          // The nonce is already known, so the receipt hash and status decide without another transaction read.
+          await verifyReceipt(lateReceipt, false);
           return;
         }
         throw new ReplacedTransactionError();

@@ -753,11 +753,14 @@ export function App({
   async function lookUp(event: SyntheticEvent): Promise<void> {
     event.preventDefault();
     const query = lookupInput.trim();
-    if (!query) return;
     const generation = ++lookupGeneration.current;
-    setLooking(true);
     setLookup(null);
     setLookupError(null);
+    if (!query) {
+      setLooking(false);
+      return;
+    }
+    setLooking(true);
     try {
       await assertNetwork(provider, config);
       const resolution = { registry: requireContract(config, "QNSRegistry"), provider };
@@ -1347,7 +1350,7 @@ export function App({
                 />
                 <button
                   className="secondary mt-4"
-                  disabled={!network.ready || looking || !lookupInput}
+                  disabled={!network.ready || looking || !lookupInput.trim()}
                 >
                   {looking ? "Looking up..." : "Look up"}
                 </button>

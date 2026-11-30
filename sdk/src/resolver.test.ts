@@ -1,7 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
 import {
+  decodeString,
   getResolver,
   lookupAddress,
+  MalformedAbiError,
   resolveName,
   verifyReverse,
   type RpcProvider,
@@ -18,7 +20,7 @@ function word(value: number): string {
 
 function encodedString(value: string): string {
   const body = Buffer.from(value, "utf8").toString("hex");
-  return `0x${word(64)}${word(Buffer.byteLength(value))}${body.padEnd(128, "0")}`;
+  return `0x${word(64)}${word(Buffer.byteLength(value))}${body.padEnd(Math.max(1, Math.ceil(body.length / 128)) * 128, "0")}`;
 }
 
 describe("QNS resolver provider compatibility", () => {
@@ -190,23 +192,93 @@ describe("QNS resolver provider compatibility", () => {
     ).rejects.toThrow("expected 64-byte address hex");
   });
 
-  it("rejects malformed ABI string responses and invalid UTF-8 in lookupAddress", async () => {
-    const validBody = Buffer.from("alice.qrl", "utf8").toString("hex");
-    const cases: [string, string][] = [
-      ["short response", "0x1234"],
-      ["bad offset", `0x${word(128)}${word(0)}`],
-      ["non-zero padding", `0x${word(64)}${word(9)}${validBody}${"00".repeat(54)}ff`],
-      ["invalid UTF-8", `0x${word(64)}${word(2)}fffe${"00".repeat(62)}`],
-    ];
-    for (const [, response] of cases) {
-      let call = 0;
-      const provider: RpcProvider = {
-        request() {
-          call += 1;
-          return Promise.resolve(call === 1 ? `0x${RESOLVER_HEX}` : response);
-        },
-      };
-      await expect(lookupAddress(ACCOUNT, { registry: REGISTRY, provider })).rejects.toThrow();
-    }
+  const providerFor = (response: string): RpcProvider => {
+    let call = 0;
+    return {
+      request() {
+        call += 1;
+        return Promise.resolve(call === 1 ? `0x${RESOLVER_HEX}` : response);
+      },
+    };
+  };
+  const validBody = Buffer.from("alice.qrl", "utf8").toString("hex");
+
+  it.each([
+    ["invalid UTF-8", `0x${word(64)}${word(2)}fffe${"00".repeat(62)}`],
+    ["one-word answer", `0x${word(64)}`],
+    ["short answer", "0x1234"],
+    ["wrong offset", `0x${word(128)}${word(9)}${validBody.padEnd(128, "0")}`],
+    ["extra trailing word", `0x${word(64)}${word(9)}${validBody.padEnd(128, "0")}${word(0)}`],
+    ["non-zero padding", `0x${word(64)}${word(9)}${validBody}${"00".repeat(54)}ff`],
+  ])("treats a malformed reverse answer (%s) as no primary name", async (_label, response) => {
+    await expect(
+      lookupAddress(ACCOUNT, { registry: REGISTRY, provider: providerFor(response) }),
+    ).resolves.toBeNull();
+  });
+
+  it("still rejects a transport error during the reverse name read", async () => {
+    let call = 0;
+    const provider: RpcProvider = {
+      request() {
+        call += 1;
+        return call === 1
+          ? Promise.resolve(`0x${RESOLVER_HEX}`)
+          : Promise.reject(new Error("node unreachable"));
+      },
+    };
+    await expect(lookupAddress(ACCOUNT, { registry: REGISTRY, provider })).rejects.toThrow(
+      "node unreachable",
+    );
+  });
+
+  it.each([
+    [
+      "invalid UTF-8",
+      `0x${word(64)}${word(2)}fffe${"00".repeat(62)}`,
+      "invalid UTF-8 in ABI string",
+    ],
+    ["one-word answer", `0x${word(64)}`, "invalid ABI bytes length"],
+    ["short answer", "0x1234", "invalid ABI bytes length"],
+    [
+      "wrong offset",
+      `0x${word(128)}${word(9)}${validBody.padEnd(128, "0")}`,
+      "invalid ABI bytes offset",
+    ],
+    [
+      "extra trailing word",
+      `0x${word(64)}${word(9)}${validBody.padEnd(128, "0")}${word(0)}`,
+      "invalid ABI bytes length",
+    ],
+    [
+      "non-zero padding",
+      `0x${word(64)}${word(9)}${validBody}${"00".repeat(54)}ff`,
+      "invalid ABI bytes padding",
+    ],
+  ])("decodeString rejects %s with its own reason", (_label, response, reason) => {
+    expect(() => decodeString(response)).toThrow(MalformedAbiError);
+    expect(() => decodeString(response)).toThrow(reason);
+  });
+
+  it.each([
+    ["a name of exactly 64 bytes", "a".repeat(64)],
+    ["a multi-word name", `${"b".repeat(70)}.qrl`],
+    ["a non-ASCII UTF-8 name", "caf\u00e9.qrl"],
+    ["a one-word name", "alice.qrl"],
+  ])("accepts a valid reverse answer: %s", async (_label, value) => {
+    await expect(
+      lookupAddress(ACCOUNT, {
+        registry: REGISTRY,
+        provider: providerFor(encodedString(value)),
+      }),
+    ).resolves.toBe(value);
+  });
+
+  it.each([
+    ["the empty answer", "0x"],
+    ["an encoded empty string", `0x${word(64)}${word(0)}`],
+  ])("treats %s as no primary name", async (_label, response) => {
+    await expect(
+      lookupAddress(ACCOUNT, { registry: REGISTRY, provider: providerFor(response) }),
+    ).resolves.toBeNull();
   });
 });
