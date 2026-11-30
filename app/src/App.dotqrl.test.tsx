@@ -60,9 +60,13 @@ it("shows the dedicated header, network label, About and footer with neutral tex
   expect(footer.getAllByRole("link").map((link) => link.textContent)).toEqual([
     "DigitalGuards",
     "MyQRLWallet",
+    "theqrl.org",
     "ShorScan",
     "Source code",
   ]);
+  expect(footer.getByRole("link", { name: "theqrl.org" }).getAttribute("href")).toBe(
+    "https://www.theqrl.org/",
+  );
   expect(footer.getByText(/Test network\./)).toBeDefined();
   expect(document.querySelector(".hero-line")).toBeNull();
 });
