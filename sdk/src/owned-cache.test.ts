@@ -1,9 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
-import { isRecord, quantity } from "./abi.js";
+import { bytes32Word, isRecord, quantity } from "./abi.js";
 import { parseNetworkConfig } from "./config.js";
 import { listOwnedNames, LOG_CACHE_MAX_AGE_MS, LOG_TAIL_BLOCKS, OwnedLogCache } from "./owned.js";
 import { registrationName } from "./registration.js";
-import { ACCOUNT, config, MockChain } from "./__tests__/mockProvider.js";
+import { ACCOUNT, config, MockChain, OTHER } from "./__tests__/mockProvider.js";
 
 /** A mock chain whose log queries honour the requested block range and whose head can move. */
 class RangedChain extends MockChain {
@@ -310,5 +310,76 @@ describe("incremental owned-name scan", () => {
     const after = await run(new OwnedLogCache());
     // Every method, head 100,000, 2,000-block pages: 150 getLogs requests per full scan (3183 before and 210 after for getLogs alone).
     expect([before, after]).toEqual([3309, 357]);
+  });
+
+  it("resets the cache when genesisHash changes", async () => {
+    const chain = new RangedChain();
+    chain.add("alice", ACCOUNT, 500n);
+    const cache = new OwnedLogCache();
+    await list(chain, cache);
+    chain.getLogsCalls = [];
+    const nextGenesis = `0x${"f".repeat(64)}`;
+    const nextConfig = { ...config, genesisHash: nextGenesis };
+    const origRequest = chain.request.bind(chain);
+    chain.request = (args) =>
+      args.method === "qrl_getBlockByNumber" && args.params?.[0] === "0x0"
+        ? Promise.resolve({ hash: nextGenesis })
+        : origRequest(args);
+    await listOwnedNames(ACCOUNT, { config: nextConfig, provider: chain }, [], undefined, {
+      cache,
+    });
+    expect(chain.getLogsCalls[0]?.from).toBe(BigInt(config.deploymentBlock ?? 1));
+  });
+
+  it("excludes cached logs after head when a lagging node answers below the boundary", async () => {
+    const chain = new RangedChain();
+    chain.add("alice", ACCOUNT, 500n);
+    // Transfer alice away at block 99_500n (inside the finalized cached range).
+    const { node } = registrationName("alice");
+    chain.registryLog(
+      "Transfer(bytes32,address)",
+      [`0x${bytes32Word(node)}`],
+      `0x${OTHER.slice(1)}`,
+    );
+    const transferLog = chain.logs[chain.logs.length - 1];
+    chain.stamped.set(transferLog, 99_500n);
+    chain.owners.set(node, OTHER);
+    const cache = new OwnedLogCache();
+    expect(await list(chain, cache)).toEqual([]);
+    const beforeBoundary = cache.state?.scanned;
+    // A lagging node at block 99_000n still sees ACCOUNT as owner at that snapshot.
+    chain.head = 99_000n;
+    chain.owners.set(node, ACCOUNT);
+    chain.getLogsCalls = [];
+    const lagging = await list(chain, cache);
+    expect(lagging.map((item) => item.node)).toEqual([node]);
+    expect(chain.getLogsCalls).toHaveLength(0);
+    expect(cache.state?.scanned).toBe(beforeBoundary);
+  });
+
+  it("accepts uppercase hexadecimal topics in ownership and transfer logs", async () => {
+    const chain = new RangedChain();
+    chain.add("alice", ACCOUNT, 500n);
+    const { node } = registrationName("alice");
+    const origRequest = chain.request.bind(chain);
+    chain.request = (args) =>
+      args.method === "qrl_getLogs"
+        ? origRequest(args).then((logs) =>
+            Array.isArray(logs)
+              ? logs.map((entry: unknown) =>
+                  isRecord(entry) && Array.isArray(entry.topics)
+                    ? {
+                        ...entry,
+                        topics: entry.topics.map((topic: unknown) =>
+                          typeof topic === "string" ? `0x${topic.slice(2).toUpperCase()}` : topic,
+                        ),
+                      }
+                    : entry,
+                )
+              : logs,
+          )
+        : origRequest(args);
+    const found = await list(chain, new OwnedLogCache());
+    expect(found.map((item) => item.node)).toEqual([node]);
   });
 });

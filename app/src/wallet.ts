@@ -570,7 +570,7 @@ export class WalletController {
       this.clear();
       this.mode = "extension";
       const generation = this.generation;
-      const subscriptions = new Map<(value: unknown) => void, () => void>();
+      const subscriptions = new Map<string, Map<(value: unknown) => void, () => void>>();
       const session = createExtensionSession(
         {
           request: ({ method, params }) => {
@@ -583,11 +583,19 @@ export class WalletController {
             return request;
           },
           on: (event, handler) => {
-            subscriptions.set(handler, choice.provider.listen(event, handler));
+            let byHandler = subscriptions.get(event);
+            if (!byHandler) {
+              byHandler = new Map();
+              subscriptions.set(event, byHandler);
+            }
+            byHandler.get(handler)?.();
+            byHandler.set(handler, choice.provider.listen(event, handler));
           },
-          removeListener: (_event, handler) => {
-            subscriptions.get(handler)?.();
-            subscriptions.delete(handler);
+          removeListener: (event, handler) => {
+            const byHandler = subscriptions.get(event);
+            byHandler?.get(handler)?.();
+            byHandler?.delete(handler);
+            if (byHandler?.size === 0) subscriptions.delete(event);
           },
         },
         {

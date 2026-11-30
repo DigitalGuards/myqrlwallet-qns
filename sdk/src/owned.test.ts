@@ -1,5 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { isRecord, quantity, stringArgument, bytes32Word, hashText, ZERO_ADDRESS } from "./abi.js";
+import {
+  isRecord,
+  quantity,
+  selector,
+  stringArgument,
+  bytes32Word,
+  hashText,
+  ZERO_ADDRESS,
+} from "./abi.js";
 import { parseNetworkConfig } from "./config.js";
 import { listOwnedNames } from "./owned.js";
 import { registrationName } from "./registration.js";
@@ -7,6 +15,68 @@ import { reverseNodeFor } from "./resolver.js";
 import { ACCOUNT, config, MockChain } from "./__tests__/mockProvider.js";
 
 const legacy = parseNetworkConfig({ ...config, deploymentBlock: undefined });
+
+const word = (value: number) => value.toString(16).padStart(128, "0");
+const padded = (hex: string) => hex.padEnd(Math.ceil(hex.length / 128) * 128, "0");
+
+/** A chain whose reverse name answer is replaced by raw return data or a transport error. */
+class RawReverseChain extends MockChain {
+  reverse: string | Error | null = null;
+  override request(args: Parameters<MockChain["request"]>[0]): Promise<unknown> {
+    const call = args.method === "qrl_call" ? args.params?.[0] : undefined;
+    if (
+      this.reverse !== null &&
+      isRecord(call) &&
+      typeof call.data === "string" &&
+      call.data.startsWith(selector("name(bytes32)")) &&
+      call.data.includes(reverseNodeFor(ACCOUNT).slice(2))
+    ) {
+      return this.reverse instanceof Error
+        ? Promise.reject(this.reverse)
+        : Promise.resolve(this.reverse);
+    }
+    return super.request(args);
+  }
+}
+
+describe("owned name records with a malformed reverse record", () => {
+  const body = Buffer.from("first.qrl", "utf8").toString("hex");
+  const cases: [string, string][] = [
+    ["invalid UTF-8", `0x${word(64)}${word(2)}${padded("fffe")}`],
+    ["one-word answer", `0x${word(64)}`],
+    ["wrong offset", `0x${word(128)}${word(9)}${padded(body)}`],
+    ["extra trailing word", `0x${word(64)}${word(9)}${padded(body)}${word(0)}`],
+    ["non-zero padding", `0x${word(64)}${word(9)}${body}${"00".repeat(54)}ff`],
+  ];
+  const setup = () => {
+    const chain = new RawReverseChain();
+    const entries = [registrationName("first"), registrationName("second")];
+    for (const entry of entries) {
+      chain.seed(entry.name, ACCOUNT);
+      chain.resolvers.set(entry.node, config.contracts.QRLPublicResolver ?? "");
+      chain.addresses.set(entry.node, ACCOUNT);
+      chain.spellings.set(entry.node, entry.name);
+    }
+    chain.resolvers.set(reverseNodeFor(ACCOUNT), config.contracts.QRLPublicResolver ?? "");
+    return { chain, entries };
+  };
+
+  it.each(cases)("lists every name with no primary for %s", async (_label, response) => {
+    const { chain, entries } = setup();
+    chain.reverse = response;
+    const names = await listOwnedNames(ACCOUNT, { config, provider: chain });
+    expect(names.map((item) => item.name).sort()).toEqual(entries.map((e) => e.name).sort());
+    expect(names.every((item) => item.primary === false)).toBe(true);
+  });
+
+  it("still rejects when the reverse read fails in transport", async () => {
+    const { chain } = setup();
+    chain.reverse = new Error("node unreachable");
+    await expect(listOwnedNames(ACCOUNT, { config, provider: chain })).rejects.toThrow(
+      "node unreachable",
+    );
+  });
+});
 
 describe("owned name records", () => {
   it("reads external names and verified primary status at the ownership snapshot", async () => {

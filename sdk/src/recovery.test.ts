@@ -378,4 +378,86 @@ describe("name state recovery", () => {
       ).toEqual(steps.slice(completed));
     },
   );
+
+  it("re-checks the receipt before reporting a nonce replacement race", async () => {
+    class MiningRaceChain extends RecoveryChain {
+      receiptCalls = 0;
+      override request(args: Parameters<MockChain["request"]>[0]): Promise<unknown> {
+        if (args.method === "qrl_getTransactionReceipt") {
+          this.receiptCalls++;
+          // First poll misses the newly mined block; by the nonce check and second poll it is mined.
+          this.mined = this.receiptCalls >= 2;
+        }
+        return super.request(args);
+      }
+    }
+    const provider = new MiningRaceChain();
+    provider.confirmedNonce = 8n;
+    expect(
+      await checkRegistrationTransaction("alice", ACCOUNT, pending, { config, provider }),
+    ).toBe("confirmed");
+    expect(provider.receiptCalls).toBe(2);
+  });
+
+  it("confirms a late receipt even when the transaction read returns null", async () => {
+    class LaggingNodeChain extends RecoveryChain {
+      receiptCalls = 0;
+      override request(args: Parameters<MockChain["request"]>[0]): Promise<unknown> {
+        if (args.method === "qrl_getTransactionReceipt") {
+          this.receiptCalls++;
+          this.mined = this.receiptCalls >= 2;
+        }
+        if (args.method === "qrl_getTransactionByHash") return Promise.resolve(null);
+        return super.request(args);
+      }
+    }
+    const provider = new LaggingNodeChain();
+    provider.confirmedNonce = 8n;
+    expect(
+      await checkRegistrationTransaction("alice", ACCOUNT, pending, { config, provider }),
+    ).toBe("confirmed");
+    expect(provider.receiptCalls).toBe(2);
+  });
+
+  it("reports replaced when the late receipt belongs to another hash", async () => {
+    class OtherHashChain extends RecoveryChain {
+      receiptCalls = 0;
+      override request(args: Parameters<MockChain["request"]>[0]): Promise<unknown> {
+        if (args.method === "qrl_getTransactionReceipt") {
+          this.receiptCalls++;
+          return Promise.resolve(
+            this.receiptCalls >= 2
+              ? {
+                  transactionHash: `0x${"e".repeat(64)}`,
+                  blockHash: `0x${"c".repeat(64)}`,
+                  blockNumber: "0x20",
+                  status: "0x1",
+                }
+              : null,
+          );
+        }
+        return super.request(args);
+      }
+    }
+    const provider = new OtherHashChain();
+    provider.confirmedNonce = 8n;
+    expect(
+      await checkRegistrationTransaction("alice", ACCOUNT, pending, { config, provider }),
+    ).toBe("replaced");
+  });
+
+  it("accepts mixed-case transaction hashes across receipt verification", async () => {
+    const upperHash = `0x${"D".repeat(64)}`;
+    const provider = new RecoveryChain();
+    provider.mined = true;
+    const mixedPending: TransactionUpdate = {
+      step: "register",
+      status: "unconfirmed",
+      hash: upperHash,
+      nonce: "0x7",
+    };
+    expect(
+      await checkRegistrationTransaction("alice", ACCOUNT, mixedPending, { config, provider }),
+    ).toBe("confirmed");
+  });
 });
