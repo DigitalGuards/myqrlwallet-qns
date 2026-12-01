@@ -70,6 +70,10 @@ Step 9 needs the controller to be a controller on the ReverseRegistrar (`setCont
 - `primaryEnabled()` is true while the grant holds and the ReverseRegistrar still owns `addr.reverse` in the registry. Without the grant, or after `addr.reverse` moved to another reverse registrar, `claim(label, true)` reverts with `PrimaryNotEnabled` before any write, and `claim(label, false)` works. The page reads `primaryEnabled()` and falls back to `claim(label, false)` plus the user's own primary-name transaction.
 - The power check reports an enabled ReverseRegistrar controller that is not in `powerCheck.reverseControllers` as `UNEXPECTED_HOLDER`. Add the entry after the grant is on chain; before that, the check reports `MISSING_CONTROLLER`.
 
+## Gas
+
+One claim with a primary name for a fresh caller, measured in the suite from the harness (the figure includes the hop through a calling contract). In the deployed codegen mode (via-IR, optimized) a 7-byte label costs 329,861 gas and a 63-byte label 435,047. The other modes: legacy 420,750 and 527,891, legacy optimized 363,186 and 471,491, via-IR 608,001 and 771,772. The suite bounds the short label below 700,000 and the longest label below 850,000 in every mode.
+
 ## What it does not do
 
 - No protection against name sniping. A pending claim is visible before it confirms, and anyone can register the label first. A commit and reveal step would live in this contract later.
