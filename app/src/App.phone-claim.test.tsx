@@ -5,6 +5,7 @@ import { ACCOUNT, config as localConfig } from "../../sdk/src/__tests__/mockProv
 import { deferred } from "./__tests__/mockExtension";
 import { TestWallet } from "./__tests__/mockWallet";
 import { App } from "./App";
+import { isRecord } from "./rpc";
 import { readPendingClaim, savePendingClaim } from "./storage";
 import { WalletController, type PhoneHandoff } from "./wallet";
 
@@ -31,7 +32,10 @@ class Net extends TestWallet {
     }
     if (args.method === "qrl_sendTransaction" && this.gate) {
       const gate = this.gate;
-      return gate.promise.then((value) => (value === "send" ? this.readNode(args) : value));
+      return gate.promise.then((value) => {
+        if (isRecord(value) && "throwThis" in value) throw value.throwThis;
+        return value === "send" ? this.readNode(args) : value;
+      });
     }
     return this.readNode(args);
   }
@@ -237,7 +241,8 @@ describe("stopped and failing requests", () => {
     fireEvent.click(claimButton());
     await screen.findByText("Approve in your wallet now", { selector: "dd" });
     act(() => {
-      net.gate?.resolve(Promise.reject({ code: 4001, message: "User rejected" }));
+      // Some wallets answer with a plain object, which the page must read like an Error.
+      net.gate?.resolve({ throwThis: { code: 4001, message: "User rejected" } });
     });
     await screen.findAllByText("Request declined in your wallet. You can continue when ready.");
     expect(readPendingClaim(config, ACCOUNT)).toBeNull();

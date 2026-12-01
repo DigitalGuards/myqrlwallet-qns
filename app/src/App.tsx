@@ -379,7 +379,7 @@ export function App({
   // A hash that arrived late is checked at once, unless the user moved to another name.
   useEffect(() => {
     const hash = autoCheck.current;
-    if (!hash || !pending || pending.update.hash !== hash || checkingPending) return;
+    if (!hash || pending?.update.hash !== hash || checkingPending) return;
     const { node } = getSelection();
     if (node !== null && node !== claimScope(pending).node) return;
     autoCheck.current = null;
