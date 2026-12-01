@@ -1,0 +1,72 @@
+# QRLRegistrarController
+
+`contracts/hyperion/registry/QRLRegistrarController.hyp` claims a `.qrl` name for the caller in one transaction. The step flow of the names site needs up to five wallet approvals: register, set the resolver, set the address, set the spelling of the name, set the primary name. The controller does the same work behind one call:
+
+```
+claim(string label, bool primary) returns (bytes32 node)
+primaryEnabled() returns (bool)
+```
+
+Nothing in this change is deployed. Nothing in `sdk/` or `app/` uses the controller yet.
+
+## What one claim does
+
+1. Checks the label (below).
+2. When `primary` is true, requires the grant described under "Trust" and reverts before any write otherwise.
+3. Requires `QNSRegistry.owner(node) == address(0)` and reverts with `NameNotAvailable(node, currentOwner)` otherwise. This covers a name owned by the caller (the step flow finishes those), a name owned by someone else, and a name owned by the controller itself.
+4. `FIFSQRLRegistrar.register(labelHash, controller)`. The registrar resets the registry resolver and TTL of an unowned name.
+5. `QNSRegistry.setResolver(node, publicResolver)`.
+6. `QRLPublicResolver.clearRecords(node)`. A name returns to unowned when its owner sets the owner to zero, and the records it had on the public resolver stay readable at the current record version. The clear moves the version, as the step flow's clear step does (pull request on branch `feat/clear-earlier-records`, `QNSReRegistration` suite).
+7. `setAddr(node, msg.sender)` and `setName(node, "<label>.qrl")`. The text is built on chain from the label, so the stored spelling always hashes to the node.
+8. `FIFSQRLRegistrar.register(labelHash, msg.sender)`. The controller owns the name at this point, so the registrar takes its transfer path. The event trail ends with `NewOwner` and `Registered` naming the user, as in the step flow.
+9. With `primary`: `ReverseRegistrar.setNameForAddr(msg.sender, msg.sender, publicResolver, "<label>.qrl")`.
+10. Emits `Claimed(node, owner, label, primary)`.
+
+The controller holds the name only between steps 4 and 8 of one transaction. No call in between reaches `msg.sender` or any address the caller supplied, so no other code runs while the controller is the owner.
+
+## Invariant after a successful claim
+
+- the name's registry owner is the caller, and the controller is not the owner;
+- the name's registry resolver is the public resolver and its TTL is zero;
+- the public resolver's address record for the name is the caller;
+- the public resolver's name record for the name is `<label>.qrl`;
+- no record an earlier owner wrote on the name's own node in the public resolver is readable, because the record version moved;
+- with `primary`, the caller's reverse record names `<label>.qrl`.
+
+The invariant does not cover subnames. A subname an earlier owner created keeps its owner, resolver and records after the parent is claimed, and a resolver other than the public one keeps its own data. The new owner takes subnames back through the registry (`setSubnodeRecord`), as the `QNSReRegistration` suite shows. The suite `QNSClaimController` pins both limits.
+
+## Label rule
+
+The controller accepts exactly the labels for which the SDK's `normalize` (conservative ASCII profile) returns the label unchanged, with one more limit:
+
+- bytes in `a-z`, `0-9` and `-`; this excludes the dot, so one claim is one label;
+- not empty;
+- no `--` at positions 3 and 4 (`xn--abc`);
+- at most 63 bytes. The SDK has no cap, so a longer label that the page accepts needs the step-by-step flow. The cap is a decision for the owner to confirm.
+
+Uppercase is refused. The SDK folds it, so the page sends the folded label. The label vectors in `test/vectors/claim-labels.json` are claimed in the `QNSClaimController` suite with the exact error each must give, and `test/scripts/claimLabels.test.js` checks the same vectors against the SDK's `normalize` and checks the rule against every string of up to four characters over an alphabet of letters, digits, hyphen, underscore, dot, space and one non-ASCII character.
+
+Unicode normalization is not attempted on chain. The registrar takes any label hash, so the page keeps doing normalization before it hashes.
+
+## Trust
+
+The controller has no owner, no admin function, no storage beyond five immutables, no payable function and no upgrade hook. Its constructor reads the registry, the base node and the registrar's wiring, and refuses (`WiringMismatch`) a resolver that does not trust the given reverse registrar, contracts that point at different registries, or a base node other than `qrl` (the `.qrl` suffix is written into records).
+
+Step 9 needs the controller to be a controller on the ReverseRegistrar (`setController(controller, true)`, owner only). The grant is a separate decision of the owner:
+
+- A ReverseRegistrar controller can write the reverse record of any address. This is the power the grant hands over. The controller code passes `msg.sender` as the address, as the owner, and nothing else; the ABI of `claim` has no other address. A calling contract gets a reverse record for its own address.
+- If the controller code had a defect, the defect could use that power. The code is short, has no external input besides the label and the flag, and calls only the four immutable QNS contracts.
+- Without the grant, `claim(label, true)` reverts with `PrimaryNotEnabled` before any write, and `claim(label, false)` works. The page reads `primaryEnabled()` and falls back to `claim(label, false)` plus the user's own primary-name transaction.
+- The power check reports an enabled ReverseRegistrar controller that is not in `powerCheck.reverseControllers` as `UNEXPECTED_HOLDER`. Add the entry after the grant is on chain; before that, the check reports `MISSING_CONTROLLER`.
+
+## What it does not do
+
+- No protection against name sniping. A pending claim is visible before it confirms, and anyone can register the label first. A commit and reveal step would live in this contract later.
+- No fees and no expiry.
+- A name registered to the controller directly (anyone can do that through the registrar) or transferred to it stays owned by the controller and cannot be claimed through it. The registry has no way to move it. The same call registers the label to any other address for free, so this adds a way to spoil a label that the free registrar already allows.
+- A label longer than 63 bytes is refused.
+- A name the caller already owns reverts. Finishing a partly set up name stays with the step flow.
+
+## Deployment
+
+`npm run plan:controller` reads a deployment record (`QNS_CONFIG`) and by default prints the plan without any network access or key: the constructor arguments, the one admin call (`ReverseRegistrar.setController(<controller>, true)`), the record entry (`contracts.QRLRegistrarController`) and the `powerCheck.reverseControllers` entry. `-- --deploy` deploys the controller with the record's deployer account and prints the same plan with the real address. `-- --deploy --send-grant` also sends the admin call when the signing account owns the ReverseRegistrar, and only prints it otherwise. The RPC address of the record is never printed. The SDK's contract list (`CONTRACT_NAMES`) does not include the controller yet, so `parseNetworkConfig` drops the record entry until the SDK change lands.

@@ -1,0 +1,175 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+pragma hyperion >=0.0;
+
+import {IQNSRegistry} from "../vendored/registry/IQNSRegistry.hyp";
+
+/// @dev The part of FIFSQRLRegistrar the controller uses.
+interface IControllerRegistrar {
+    function qns() external view returns (IQNSRegistry);
+    function baseNode() external view returns (bytes32);
+    function register(bytes32 label, address owner) external;
+}
+
+/// @dev The part of QRLPublicResolver the controller uses.
+interface IControllerResolver {
+    function qns() external view returns (IQNSRegistry);
+    function trustedReverseRegistrar() external view returns (address);
+    function clearRecords(bytes32 node) external;
+    function setAddr(bytes32 node, address a) external;
+    function setName(bytes32 node, string calldata newName) external;
+}
+
+/// @dev The part of ReverseRegistrar the controller uses.
+interface IControllerReverseRegistrar {
+    function qns() external view returns (IQNSRegistry);
+    function controllers(address controller) external view returns (bool);
+    function setNameForAddr(
+        address addr,
+        address owner,
+        address resolver,
+        string memory name
+    ) external returns (bytes32);
+}
+
+/// @title QRLRegistrarController
+/// @notice Claims a `.qrl` name for the caller in one transaction: register,
+///         resolver, address record, name spelling and, when asked, the
+///         caller's primary (reverse) name.
+///
+/// Invariant per successful `claim(label, primary)`:
+///   - the name's registry owner is the caller, and this contract is not the
+///     owner;
+///   - the name's registry resolver is the public resolver;
+///   - the public resolver's address record for the name is the caller;
+///   - the public resolver's name record for the name is `<label>.qrl`, built
+///     here from the label, so the stored spelling hashes to the name;
+///   - every record an earlier owner left on the name's own node in the public
+///     resolver is unreadable (the record version moved);
+///   - with `primary`, the caller's reverse record names `<label>.qrl`.
+/// Outside the invariant: subnames of the name that an earlier owner created
+/// keep their owner, resolver and records, and a resolver other than the public
+/// one keeps its own data. The new owner reclaims subnames through the registry.
+///
+/// Trust and scope:
+///   - No owner, no admin function, no storage beyond immutables, not payable,
+///     no upgrade hook. The contract never calls `msg.sender` or any address
+///     the caller supplies; every external call goes to one of the four
+///     immutable QNS contracts.
+///   - No input names another owner or another address. Records and the reverse
+///     record are always written for `msg.sender`.
+///   - The name is held by this contract only inside the claim transaction.
+///     A name that is owned when `claim` starts reverts, including a name
+///     registered to this contract directly (anyone can do that through the
+///     registrar). Such a name stays unclaimable through this contract.
+///   - `primary` needs this contract to be a controller on the
+///     ReverseRegistrar. That grant is a separate decision of the registrar's
+///     owner: a controller can write the reverse record of any address, which
+///     is why this contract only ever passes `msg.sender`. Without the grant
+///     `claim(label, true)` reverts before any state changes and the caller
+///     sets the primary name with its own transaction.
+///
+/// Not provided: protection against name sniping (a pending claim is visible
+/// before it lands), fees, expiry. A commit and reveal step would live here.
+contract QRLRegistrarController {
+    /// Longest label accepted. The SDK profile sets no cap; this contract is
+    /// stricter, and a longer label falls back to the step-by-step flow.
+    uint256 public constant MAX_LABEL_LENGTH = 63;
+
+    IQNSRegistry public immutable qns;
+    IControllerRegistrar public immutable registrar;
+    IControllerReverseRegistrar public immutable reverseRegistrar;
+    IControllerResolver public immutable resolver;
+    bytes32 public immutable baseNode;
+
+    error WiringMismatch();
+    error EmptyLabel();
+    error LabelTooLong(uint256 length);
+    error InvalidLabelCharacter(uint256 index);
+    error ReservedHyphenPattern();
+    error NameNotAvailable(bytes32 node, address currentOwner);
+    error PrimaryNotEnabled();
+
+    event Claimed(bytes32 indexed node, address indexed owner, bytes32 indexed label, bool primary);
+
+    constructor(
+        IControllerRegistrar _registrar,
+        IControllerReverseRegistrar _reverseRegistrar,
+        IControllerResolver _resolver
+    ) {
+        IQNSRegistry registry = _registrar.qns();
+        bytes32 base = _registrar.baseNode();
+        // The ".qrl" suffix written into name records is only right under the qrl node.
+        bytes32 qrlNode = keccak256(abi.encodePacked(bytes32(0), keccak256(bytes("qrl"))));
+        if (
+            address(registry) == address(0) ||
+            address(_reverseRegistrar.qns()) != address(registry) ||
+            address(_resolver.qns()) != address(registry) ||
+            _resolver.trustedReverseRegistrar() != address(_reverseRegistrar) ||
+            base != qrlNode
+        ) {
+            revert WiringMismatch();
+        }
+        qns = registry;
+        registrar = _registrar;
+        reverseRegistrar = _reverseRegistrar;
+        resolver = _resolver;
+        baseNode = base;
+    }
+
+    /// @notice True when this contract is a controller on the ReverseRegistrar,
+    ///         so `claim(label, true)` can set the caller's primary name.
+    function primaryEnabled() public view returns (bool) {
+        return reverseRegistrar.controllers(address(this));
+    }
+
+    /// @notice Claims `label.qrl` for the caller. Reverts when the name is owned.
+    /// @param label One label in the SDK profile: lowercase a-z, 0-9 and hyphen,
+    ///        1 to 63 bytes, no hyphens at positions 3 and 4.
+    /// @param primary Also set the caller's primary name. Needs `primaryEnabled()`.
+    /// @return node The namehash of `label.qrl`.
+    function claim(string calldata label, bool primary) external returns (bytes32 node) {
+        _checkLabel(bytes(label));
+        // Checked before the first write so a missing grant changes nothing.
+        if (primary && !primaryEnabled()) revert PrimaryNotEnabled();
+
+        bytes32 labelHash = keccak256(bytes(label));
+        node = keccak256(abi.encodePacked(baseNode, labelHash));
+        address currentOwner = qns.owner(node);
+        if (currentOwner != address(0)) revert NameNotAvailable(node, currentOwner);
+
+        string memory fullName = string.concat(label, ".qrl");
+
+        // The registrar resets the registry resolver and TTL of an unowned name.
+        registrar.register(labelHash, address(this));
+        qns.setResolver(node, address(resolver));
+        resolver.clearRecords(node);
+        resolver.setAddr(node, msg.sender);
+        resolver.setName(node, fullName);
+        // This contract owns the name now, so the registrar takes the transfer path.
+        registrar.register(labelHash, msg.sender);
+
+        if (primary) {
+            reverseRegistrar.setNameForAddr(msg.sender, msg.sender, address(resolver), fullName);
+        }
+        emit Claimed(node, msg.sender, labelHash, primary);
+    }
+
+    /// @dev Accepts exactly the labels the SDK's `normalize` returns unchanged:
+    ///      [a-z0-9-]+ without a double hyphen at positions 3 and 4. A dot is
+    ///      not in the set, so a name with a dot is refused. Uppercase is
+    ///      refused without folding, so the label hash matches what the
+    ///      page computed from the normalized spelling. Unicode normalization
+    ///      is not attempted on chain; the registrar takes any label hash.
+    function _checkLabel(bytes calldata label) private pure {
+        uint256 length = label.length;
+        if (length == 0) revert EmptyLabel();
+        if (length > MAX_LABEL_LENGTH) revert LabelTooLong(length);
+        for (uint256 i = 0; i < length; i++) {
+            uint8 c = uint8(label[i]);
+            bool lower = c >= 0x61 && c <= 0x7a;
+            bool digit = c >= 0x30 && c <= 0x39;
+            if (!lower && !digit && c != 0x2d) revert InvalidLabelCharacter(i);
+        }
+        if (length >= 4 && label[2] == 0x2d && label[3] == 0x2d) revert ReservedHyphenPattern();
+    }
+}

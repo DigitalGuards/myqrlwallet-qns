@@ -42,6 +42,7 @@ const DEPLOYABLE = [
     "vendored/root/Root.hyp",
     "vendored/reverseRegistrar/ReverseRegistrar.hyp",
     "registry/FIFSQRLRegistrar.hyp",
+    "registry/QRLRegistrarController.hyp",
     "resolvers/QRLPublicResolver.hyp",
     "crypto/QRLSignatureVerifier.hyp",
 ];
