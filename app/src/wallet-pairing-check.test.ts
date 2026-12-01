@@ -144,7 +144,10 @@ describe("the pairing check", () => {
     const { relay, controller } = await paired(wrong);
     expect(localStorage.getItem(PROOF)).toBeNull();
     await expect(controller.verifyWalletGenesis(relay)).rejects.toThrow(GenesisMismatchError);
-    await expect(controller.checkWalletNetwork(relay)).rejects.toThrow(GenesisMismatchError);
+    const reported: Error[] = [];
+    await controller.checkWalletNetwork(relay, (error) => reported.push(error));
+    await settle();
+    expect(reported[0]).toBeInstanceOf(GenesisMismatchError);
   });
 
   it("shares one read between the page's check and a claim", async () => {
@@ -169,10 +172,13 @@ describe("the pairing check", () => {
     const caught = result.catch((error: unknown) => error);
     await vi.advanceTimersByTimeAsync(GENESIS_DEADLINE_MS + 1);
     expect(await caught).toBeInstanceOf(WalletUnansweredError);
-    // The page's own check does not turn an unanswered wallet into an error.
-    const check = controller.checkWalletNetwork(relay);
+    // The page's own check settles at once and does not turn an unanswered wallet into an error.
+    const reported: Error[] = [];
+    await expect(
+      controller.checkWalletNetwork(relay, (error) => reported.push(error)),
+    ).resolves.toBeUndefined();
     await vi.advanceTimersByTimeAsync(GENESIS_DEADLINE_MS + 1);
-    await expect(check).resolves.toBeUndefined();
+    expect(reported).toEqual([]);
   });
 
   it("lets the user stop waiting for the read", async () => {

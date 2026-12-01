@@ -186,6 +186,8 @@ interface ClaimProgressProps {
   explorerTxBase?: string;
   /** Address that brings the wallet app forward, set only on a phone with a relay wallet. */
   walletLink?: string | null;
+  /** The same address while the page waits on the wallet before any approval is requested. */
+  checkLink?: string | null;
   /** Lets the user stop waiting for the wallet. Absent when nothing waits on it. */
   onStop?: (() => void) | undefined;
 }
@@ -326,6 +328,9 @@ export function ClaimProgress(props: ClaimProgressProps) {
           );
         })}
       </ol>
+      {props.checkLink && !progress.some(({ update }) => update?.status === "approval") && (
+        <OpenWallet href={props.checkLink} />
+      )}
       {props.onStop && (
         <button className="secondary mt-4 w-full" onClick={props.onStop}>
           Stop waiting

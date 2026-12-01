@@ -195,7 +195,127 @@ describe("no dead ends", () => {
   });
 });
 
+describe("stopped and failing requests", () => {
+  async function stopped() {
+    const net = new Net();
+    net.gate = deferred<unknown>();
+    await mount(net);
+    await search();
+    fireEvent.click(claimButton());
+    await screen.findByText("Approve in your wallet now", { selector: "dd" });
+    fireEvent.click(screen.getByRole("button", { name: "Stop waiting" }));
+    await screen.findAllByText(/Stopped waiting for your wallet/);
+    return net;
+  }
+
+  it("keeps the saved request when a stopped request ends without an answer from the wallet", async () => {
+    const net = await stopped();
+    await act(async () => {
+      net.gate?.resolve(Promise.reject(new Error("Request timeout: qrl_sendTransaction")));
+      await Promise.resolve();
+    });
+    expect(readPendingClaim(config, ACCOUNT)).not.toBeNull();
+  });
+
+  it("withholds Claim again while the stopped request is still open", async () => {
+    const net = await stopped();
+    await screen.findByRole("button", { name: "Re-check name state" });
+    fireEvent.click(screen.getByRole("button", { name: "Re-check name state" }));
+    await screen.findByText("Your wallet has not sent this step. You can claim again.");
+    expect(screen.queryByRole("button", { name: "Claim again" })).toBeNull();
+    await act(async () => {
+      net.gate?.resolve(Promise.reject(Object.assign(new Error("No"), { code: 4001 })));
+      await Promise.resolve();
+    });
+  });
+
+  it("reads a decline that arrives as a plain object", async () => {
+    const net = new Net();
+    net.gate = deferred<unknown>();
+    await mount(net);
+    await search();
+    fireEvent.click(claimButton());
+    await screen.findByText("Approve in your wallet now", { selector: "dd" });
+    act(() => {
+      net.gate?.resolve(Promise.reject({ code: 4001, message: "User rejected" }));
+    });
+    await screen.findAllByText("Request declined in your wallet. You can continue when ready.");
+    expect(readPendingClaim(config, ACCOUNT)).toBeNull();
+    expect(screen.queryByText(/Check the pending transaction/)).toBeNull();
+  });
+});
+
+describe("the first claim with a wallet that has no remembered check", () => {
+  it("does not hold the claim button while a present wallet is slow", async () => {
+    const net = new Net();
+    net.muteGenesis = true;
+    await mount(net);
+    await search();
+    expect(net.genesisReads).toBe(1);
+    expect(claimButton().hasAttribute("disabled")).toBe(false);
+  });
+
+  it("brings the wallet forward once and shows the link while it waits", async () => {
+    const net = new Net();
+    net.present = false;
+    net.muteGenesis = true;
+    const { opened } = await mount(net);
+    await search();
+    fireEvent.click(claimButton());
+    const link = await screen.findByRole("link", { name: "Open your wallet" });
+    expect(link.getAttribute("href")).toBe("qrlconnect://?wake=channel-1");
+    // The first address is the pairing code that mount() opened; the second is the wake.
+    expect(opened.filter((uri) => uri.startsWith("qrlconnect://?wake="))).toEqual([
+      "qrlconnect://?wake=channel-1",
+    ]);
+  });
+});
+
 describe("a request that was open when the page reloaded", () => {
+  it("settles an answer that comes before the claim is restored, after a reload", async () => {
+    // First page load: the request goes out and its id is saved with the claim.
+    const first = new Net();
+    first.gate = deferred<unknown>();
+    await mount(first);
+    await search();
+    fireEvent.click(claimButton());
+    await screen.findByText("Approve in your wallet now", { selector: "dd" });
+    act(() => {
+      first.emit("request_id", "abc-9");
+    });
+    await waitFor(() => {
+      expect(readPendingClaim(config, ACCOUNT)?.update.requestId).toBe("abc-9");
+    });
+    cleanup();
+    // Second page load: the answer arrives while no account is restored yet.
+    const second = new Net();
+    localStorage.setItem(`qns:wallet:${config.chainId}:${config.contracts.QNSRegistry}`, "relay");
+    second.stored = true;
+    const { handoff } = phone(true);
+    const controller = new WalletController(config, () => second, handoff);
+    render(
+      <App
+        config={config}
+        provider={{ request: (args) => second.readNode(args) }}
+        controller={controller}
+      />,
+    );
+    act(() => {
+      second.emit("late_response", { id: "abc-9", method: "qrl_sendTransaction", result: HASH });
+    });
+    second.connected = true;
+    act(() => {
+      second.emit("connect");
+    });
+    await waitFor(() => {
+      expect(readPendingClaim(config, ACCOUNT)?.update.hash).toBe(HASH);
+    });
+    // The hash is followed at once: the page asks its own node about it.
+    await screen.findByText(
+      "Confirmation is still pending. Re-check name state or discard pending state to continue.",
+    );
+  });
+
   function saveOpen(extra: Record<string, unknown> = {}) {
     savePendingClaim(config, {
       name: "alice.qrl",
@@ -274,7 +394,7 @@ describe("a request that was open when the page reloaded", () => {
     await screen.findByText("Your wallet has not sent this step. You can claim again.");
     expect(readPendingClaim(config, ACCOUNT)).not.toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Claim again" }));
-    await screen.findByText("Ready. Press Claim name to send this step again.");
+    await screen.findByText("Ready. You can send this step again.");
     expect(readPendingClaim(config, ACCOUNT)).toBeNull();
     // The primary-name choice made before the reload is kept.
     const tick = screen.getByLabelText("Use as my primary name");

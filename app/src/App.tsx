@@ -33,7 +33,7 @@ import {
   type RpcProvider,
   type TransactionUpdate,
 } from "@qns/sdk";
-import { errorMessage } from "./rpc";
+import { errorMessage, isRecord } from "./rpc";
 import { decideRecovery, type RecoveryCheck, type RecoveryRecords } from "./recovery";
 import {
   knownNames,
@@ -285,6 +285,9 @@ export function App({
   const [checkingPending, setCheckingPending] = useState(false);
   // The request id of a pending claim whose wallet request never reached the network.
   const [unsent, setUnsent] = useState<string | number | null>(null);
+  // A request the user stopped waiting for is still open in the wallet connection.
+  const [stoppedOpen, setStoppedOpen] = useState(false);
+  const autoCheck = useRef<string | null>(null);
   const pendingCheck = useRef<{ node: string; requestId: string } | null>(null);
   const [recoveryHash, setRecoveryHash] = useState("");
   const operation = useRef<AbortController | null>(null);
@@ -345,6 +348,8 @@ export function App({
       recordSubmission(scope, { ...pending.update, status: "failed" }, pending.primary);
       claimMessage(scope, response.error);
     } else if (response.hash) {
+      if (pending.update.status === "unconfirmed" || pending.update.status === "approval")
+        autoCheck.current = response.hash;
       recordSubmission(
         scope,
         {
@@ -371,6 +376,15 @@ export function App({
       return;
     recordClaim(claimScope(pending), { ...pending, update: { ...pending.update, requestId: id } });
   }, [wallet.sendRequestId, pending]);
+  // A hash that arrived late is checked at once, unless the user moved to another name.
+  useEffect(() => {
+    const hash = autoCheck.current;
+    if (!hash || !pending || pending.update.hash !== hash || checkingPending) return;
+    const { node } = getSelection();
+    if (node !== null && node !== claimScope(pending).node) return;
+    autoCheck.current = null;
+    void recoverPending();
+  }, [pending, checkingPending]);
   useEffect(() => {
     let active = true;
     setNetwork({ ready: false, error: null });
@@ -393,6 +407,8 @@ export function App({
     setClaimError(null);
     setCheckingPending(false);
     setUnsent(null);
+    setStoppedOpen(false);
+    autoCheck.current = null;
     pendingCheck.current = null;
     setClaiming(false);
     claimLock.current = false;
@@ -408,7 +424,11 @@ export function App({
     setWalletError(null);
     if (wallet.provider && wallet.account)
       void controller
-        .checkWalletNetwork(wallet.provider)
+        .checkWalletNetwork(wallet.provider, (error) => {
+          if (!active) return;
+          setWalletReady(false);
+          setWalletError(errorMessage(error));
+        })
         .then(() => {
           if (active) setWalletReady(true);
         })
@@ -553,6 +573,7 @@ export function App({
     // The wallet checks a request's `from` against the account exactly as it reported it.
     const signer = wallet.accountAsReported ?? account;
     const attemptId = crypto.randomUUID();
+    const tapped = Date.now();
     const walletProvider = wallet.provider;
     const scope: ClaimScope = {
       name,
@@ -585,10 +606,16 @@ export function App({
                 ? abort.signal.reason
                 : new StoppedWaitingError(),
             );
+            setStoppedOpen(true);
+            const closed = () => {
+              setStoppedOpen(false);
+            };
+            call.then(closed, closed);
             call.then(
               (result) => {
                 if (savedClaim(account)?.attemptId !== attemptId) return;
                 if (typeof result === "string" && /^0x[0-9a-fA-F]{64}$/.test(result)) {
+                  autoCheck.current = result;
                   recordSubmission(
                     scope,
                     { step: currentStep, status: "unconfirmed", hash: result },
@@ -597,6 +624,9 @@ export function App({
                 }
               },
               (error: unknown) => {
+                // Only the wallet's own answer settles the claim. A timeout or a lost
+                // session leaves the saved request for the recovery box.
+                if (!isRecord(error) || typeof error.code !== "number") return;
                 if (savedClaim(account)?.attemptId !== attemptId) return;
                 recordSubmission(scope, { step: currentStep, status: "failed" }, makePrimary);
                 claimMessage(scope, errorMessage(error));
@@ -615,7 +645,16 @@ export function App({
             },
             (error: unknown) => {
               abort.signal.removeEventListener("abort", stop);
-              reject(error instanceof Error ? error : new Error(errorMessage(error)));
+              // The wallet's answer keeps its JSON-RPC code, which tells a decline from a failure.
+              reject(
+                error instanceof Error
+                  ? error
+                  : Object.assign(new Error(errorMessage(error)), {
+                      ...(isRecord(error) && typeof error.code === "number"
+                        ? { code: error.code }
+                        : {}),
+                    }),
+              );
             },
           );
         });
@@ -625,7 +664,7 @@ export function App({
       await registerName(name, {
         config,
         provider,
-        wallet: guarded,
+        wallet: wallet.transport === "relay" ? guarded : walletProvider,
         account: signer,
         transport: wallet.transport,
         primary: makePrimary,
@@ -634,8 +673,10 @@ export function App({
         // A relay wallet is asked for block 0 once per pairing; the chain id is read every time.
         ...(wallet.transport === "relay"
           ? {
-              checkWalletGenesis: () =>
-                controller.verifyWalletGenesis(walletProvider, abort.signal),
+              checkWalletGenesis: () => {
+                controller.wakeForCheck(tapped);
+                return controller.verifyWalletGenesis(walletProvider, abort.signal);
+              },
             }
           : {}),
         onUpdate: (update) => {
@@ -886,7 +927,7 @@ export function App({
     claimMessage(
       claimScope(pending),
       unsent === claimScope(pending).requestId
-        ? "Ready. Press Claim name to send this step again."
+        ? "Ready. You can send this step again."
         : "Pending state discarded. Name availability is being checked before continuing.",
     );
   }
@@ -1270,9 +1311,11 @@ export function App({
                 <ClaimProgress
                   {...progress}
                   walletLink={claiming ? controller.approvalLink() : null}
+                  checkLink={claiming && wallet.checking ? controller.approvalLink() : null}
                   onStop={
                     claiming &&
-                    !updates.some((u) => u.status === "pending" || u.status === "verifying")
+                    wallet.transport === "relay" &&
+                    (wallet.checking || updates.some((u) => u.status === "approval"))
                       ? stopWaiting
                       : undefined
                   }
@@ -1360,7 +1403,7 @@ export function App({
                     Discarding browser state leaves submitted transactions on the network. Cancel an
                     outstanding approval in your wallet before retrying.
                   </p>
-                  {unsent === claimScope(pending).requestId && (
+                  {unsent === claimScope(pending).requestId && !stoppedOpen && (
                     <button
                       className="mt-4 w-full"
                       disabled={checkingPending}

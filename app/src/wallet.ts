@@ -234,6 +234,8 @@ export interface WalletState {
   } | null;
   /** Id of the newest transaction request sent to the wallet; null until the library has one. */
   sendRequestId: string | null;
+  /** The pairing check waits on the wallet. */
+  checking: boolean;
 }
 
 /** The user stopped waiting for a wallet request. */
@@ -396,6 +398,7 @@ export class WalletController {
     revision: 0,
     lateTransaction: null,
     sendRequestId: null,
+    checking: false,
   };
   private proof: NetworkProof | null = null;
   private genesisCheck: Promise<void> | null = null;
@@ -417,6 +420,7 @@ export class WalletController {
   private relaySubscriptions: (() => void)[] = [];
   private generation = 0;
   private expectedLateResponse: string | number | undefined;
+  private heldLate: { id: string | number; value: Record<string, unknown> } | null = null;
   private authorizing: Promise<void> | null = null;
   private mode: "extension" | "relay" | null = null;
   private readonly storageKey: string;
@@ -431,6 +435,25 @@ export class WalletController {
   getSnapshot = (): WalletState => this.state;
   expectLateResponse(id: string | number | undefined): void {
     this.expectedLateResponse = id;
+    // An answer can arrive before the page has restored the claim it belongs to.
+    const held = this.heldLate;
+    if (held && id !== undefined && held.id === id) {
+      this.heldLate = null;
+      this.applyLate(held.id, held.value);
+    }
+  }
+  private applyLate(id: string | number, value: Record<string, unknown>): void {
+    if (typeof value.result === "string" && /^0x[0-9a-fA-F]{64}$/.test(value.result)) {
+      this.update({ lateTransaction: { id, hash: value.result, rejected: false } });
+    } else if (isRecord(value.error) && value.error.code === 4001) {
+      this.update({ lateTransaction: { id, hash: null, rejected: true } });
+    } else if (isRecord(value.error)) {
+      const message =
+        typeof value.error.message === "string" && value.error.message
+          ? value.error.message
+          : "The wallet could not send this transaction.";
+      this.update({ lateTransaction: { id, hash: null, rejected: false, error: message } });
+    }
   }
   clearLateTransaction(): void {
     this.update({ lateTransaction: null });
@@ -472,6 +495,7 @@ export class WalletController {
     approvals.reset();
     this.generation++;
     this.expectedLateResponse = undefined;
+    this.heldLate = null;
     this.mode = null;
     this.authorizing = null;
     this.dropProof();
@@ -488,6 +512,7 @@ export class WalletController {
       status: "Disconnected",
       lateTransaction: null,
       sendRequestId: null,
+      checking: false,
       revision: this.state.revision + 1,
     });
   }
@@ -548,18 +573,12 @@ export class WalletController {
         const id = value.id;
         // Connect exposes late IDs without an outgoing-ID hook. Unbound responses
         // require explicit transaction lookup or name-state recovery.
-        if (id !== this.expectedLateResponse) return;
-        if (typeof value.result === "string" && /^0x[0-9a-fA-F]{64}$/.test(value.result)) {
-          this.update({ lateTransaction: { id, hash: value.result, rejected: false } });
-        } else if (isRecord(value.error) && value.error.code === 4001) {
-          this.update({ lateTransaction: { id, hash: null, rejected: true } });
-        } else if (isRecord(value.error)) {
-          const message =
-            typeof value.error.message === "string" && value.error.message
-              ? value.error.message
-              : "The wallet could not send this transaction.";
-          this.update({ lateTransaction: { id, hash: null, rejected: false, error: message } });
+        if (id !== this.expectedLateResponse) {
+          // Kept until the page names the claim this answer belongs to.
+          this.heldLate = { id, value };
+          return;
         }
+        this.applyLate(id, value);
       }),
       relay.listen("request_id", (id) => {
         if (this.mode === "relay")
@@ -723,7 +742,10 @@ export class WalletController {
   /** Forgets the remembered check: a disconnect, a new pairing, another account or chain. */
   private dropProof(): void {
     this.proof = null;
-    this.genesisCheck = null;
+    if (this.genesisCheck) {
+      this.genesisCheck = null;
+      this.update({ checking: false });
+    }
     try {
       localStorage.removeItem(this.proofKey());
     } catch {
@@ -780,10 +802,14 @@ export class WalletController {
         }),
       ]);
       const settle = () => {
-        if (this.genesisCheck === check) this.genesisCheck = null;
+        if (this.genesisCheck === check) {
+          this.genesisCheck = null;
+          this.update({ checking: false });
+        }
       };
       check.then(settle, settle);
       this.genesisCheck = check;
+      this.update({ checking: true });
     }
     const shared = this.genesisCheck;
     if (!signal) return shared;
@@ -803,20 +829,38 @@ export class WalletController {
   }
   /**
    * The page's own check of the wallet's network. Extension wallets are read as before. A relay
-   * wallet's chain id is read from the library's own state; its genesis is read at most once
-   * per pairing and only while the wallet is awake. A wallet that is away leaves the genesis to
-   * the claim, which checks before any approval is requested.
+   * wallet's chain id is read from the library's own state, so this settles at once. Its
+   * genesis is read at most once per pairing, in the background and only while the wallet is
+   * awake: a mismatch is reported to `onMismatch`, an unanswered read is left to the claim,
+   * which checks before it requests any approval.
    */
-  async checkWalletNetwork(provider: RpcProvider): Promise<void> {
+  async checkWalletNetwork(
+    provider: RpcProvider,
+    onMismatch: (error: Error) => void = () => undefined,
+  ): Promise<void> {
     const relay = this.relay;
     if (!relay || provider !== relay || this.mode !== "relay")
       return assertNetwork(provider, this.config);
     await assertChainId(provider, this.config);
     if (!this.config.genesisHash || this.hasProof() || !relay.isWalletPresent()) return;
+    this.verifyWalletGenesis(provider).catch((error: unknown) => {
+      if (error instanceof GenesisMismatchError) onMismatch(error);
+    });
+  }
+  /**
+   * Brings the wallet app forward for a read that has no remembered result, in the tap that
+   * started the claim. Later requests wake the app through the request itself.
+   */
+  wakeForCheck(tapped: number): void {
     try {
-      await this.verifyWalletGenesis(provider);
-    } catch (error) {
-      if (error instanceof GenesisMismatchError) throw error;
+      const relay = this.relay;
+      if (!relay || this.mode !== "relay" || !this.config.genesisHash || this.hasProof()) return;
+      const uri = relay.walletWakeUri();
+      if (!uri || document.visibilityState !== "visible") return;
+      if (Date.now() - tapped > TAP_WINDOW_MS || !this.phone.isPhone()) return;
+      void this.phone.open(uri).catch(() => false);
+    } catch {
+      // The link in the claim card is the way in.
     }
   }
   /** Address of the wallet app for a request that waits on this phone, else null. */
