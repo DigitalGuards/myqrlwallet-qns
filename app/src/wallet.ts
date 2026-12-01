@@ -236,6 +236,8 @@ export interface WalletState {
   sendRequestId: string | null;
   /** The pairing check waits on the wallet. */
   checking: boolean;
+  /** When a transaction hash arrived that no saved claim was waiting for; null before. */
+  strayAnswerAt: number | null;
 }
 
 /** The user stopped waiting for a wallet request. */
@@ -402,6 +404,7 @@ export class WalletController {
     lateTransaction: null,
     sendRequestId: null,
     checking: false,
+    strayAnswerAt: null,
   };
   private proof: NetworkProof | null = null;
   private genesisCheck: Promise<void> | null = null;
@@ -523,6 +526,7 @@ export class WalletController {
       lateTransaction: null,
       sendRequestId: null,
       checking: false,
+      strayAnswerAt: null,
       revision: this.state.revision + 1,
     });
   }
@@ -586,6 +590,8 @@ export class WalletController {
         if (id !== this.expectedLateResponse) {
           // Kept until the page names the claim this answer belongs to.
           this.heldLate.set(id, value);
+          if (typeof value.result === "string" && /^0x[0-9a-fA-F]{64}$/.test(value.result))
+            this.update({ strayAnswerAt: Date.now() });
           // A page holds a few answers at most.
           const oldest = this.heldLate.keys().next();
           if (this.heldLate.size > 8 && !oldest.done) this.heldLate.delete(oldest.value);

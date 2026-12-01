@@ -7,7 +7,7 @@ import { TestWallet } from "./__tests__/mockWallet";
 import { App, RECHECK_INTERVAL_MS } from "./App";
 import { isRecord } from "./rpc";
 import { readPendingClaim, savePendingClaim } from "./storage";
-import { WalletController, type PhoneHandoff } from "./wallet";
+import { approvals, WalletController, type PhoneHandoff } from "./wallet";
 
 const GENESIS = `0x${"a".repeat(64)}`;
 const config = { ...localConfig, genesisHash: GENESIS };
@@ -232,6 +232,50 @@ describe("stopped and failing requests", () => {
     expect(readPendingClaim(config, ACCOUNT)).not.toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Reload this page" }));
     expect(reload).toHaveBeenCalledTimes(1);
+  });
+
+  it("takes the approval hint down when the user stops waiting and when the claim is discarded", async () => {
+    const net = new Net();
+    net.gate = deferred<unknown>();
+    const { controller } = await mount(net);
+    vi.spyOn(controller, "reloadPage").mockImplementation(() => undefined);
+    await search();
+    fireEvent.click(claimButton());
+    await screen.findByText("Approve in your wallet now", { selector: "dd" });
+    // This test's wallet is a mock, so it counts the open request itself.
+    void approvals.track(() => new Promise<never>(() => undefined));
+    expect(approvals.pending()).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "Stop waiting" }));
+    await screen.findAllByText(/Stopped waiting for your wallet/);
+    expect(approvals.pending()).toBe(false);
+  });
+
+  it("keeps the primary tick when a stopped request is declined after a re-check", async () => {
+    const net = new Net();
+    net.gate = deferred<unknown>();
+    await mount(net);
+    await search();
+    fireEvent.click(screen.getByLabelText("Use as my primary name"));
+    fireEvent.click(claimButton());
+    await screen.findByText("Approve in your wallet now", { selector: "dd" });
+    await waitFor(() => {
+      expect(readPendingClaim(config, ACCOUNT)?.nonceBaseline).toBe("0x0");
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Stop waiting" }));
+    await screen.findAllByText(/Stopped waiting for your wallet/);
+    fireEvent.click(screen.getByRole("button", { name: "Re-check name state" }));
+    await screen.findByText(/Your wallet has not answered the earlier request/);
+    await act(async () => {
+      net.gate?.resolve({ throwThis: { code: 4001, message: "User rejected" } });
+      await Promise.resolve();
+    });
+    await screen.findByText("Ready. You can send this step again.");
+    const tick = screen.getByLabelText("Use as my primary name");
+    expect(tick instanceof HTMLInputElement && tick.checked).toBe(true);
+    await waitFor(() => {
+      expect(claimButton().hasAttribute("disabled")).toBe(false);
+    });
+    expect(screen.getByText("Wallet approvals").parentElement?.textContent).toContain("5");
   });
 
   it("reloads the page after discarding in that state", async () => {
@@ -570,6 +614,55 @@ describe("a request that was open when the page reloaded", () => {
     }
   });
 
+  it("re-checks a saved request without a hash by itself after a reload", async () => {
+    saveOpen({ nonceBaseline: "0x0" });
+    localStorage.setItem(
+      `qns:wallet:${config.chainId}:${config.contracts.QNSRegistry}:session:inflight`,
+      JSON.stringify([{ id: "abc-5", method: "qrl_sendTransaction", ts: Date.now() }]),
+    );
+    await reopen();
+    await screen.findByText("Your wallet has not sent this step. You can claim again.");
+    expect(screen.getByRole("button", { name: "Claim again" })).toBeDefined();
+    expect(
+      screen.getByText("If your wallet still shows the earlier request, reject it there first."),
+    ).toBeDefined();
+  });
+
+  it("re-checks by itself after a wallet error that is not a decline", async () => {
+    const net = new Net();
+    net.gate = deferred<unknown>();
+    await mount(net);
+    await search();
+    fireEvent.click(claimButton());
+    await screen.findByText("Approve in your wallet now", { selector: "dd" });
+    await waitFor(() => {
+      expect(readPendingClaim(config, ACCOUNT)?.nonceBaseline).toBe("0x0");
+    });
+    act(() => {
+      net.gate?.resolve({
+        throwThis: {
+          code: -32603,
+          message: "Transaction failed: Insufficient funds for this transaction.",
+        },
+      });
+    });
+    await screen.findByText("Your wallet has not sent this step. You can claim again.");
+    expect(screen.getByRole("button", { name: "Claim again" })).toBeDefined();
+  });
+
+  it("reads the name again when a transaction answer arrives for a discarded claim", async () => {
+    saveOpen({ nonceBaseline: "0x0" });
+    const net = await reopen();
+    await screen.findByRole("button", { name: "Claim again" });
+    fireEvent.click(screen.getByRole("button", { name: "Claim again" }));
+    await screen.findByText("Available", { selector: "dd" });
+    net.seed("alice", ACCOUNT);
+    act(() => {
+      net.emit("late_response", { id: "abc-5", method: "qrl_sendTransaction", result: HASH });
+    });
+    await screen.findByText("Owned by you", { selector: "dd" });
+  });
+
   it("ignores an answer to another request", async () => {
     saveOpen();
     const net = await reopen();
@@ -606,8 +699,8 @@ describe("a request that was open when the page reloaded", () => {
     const net = new Net();
     net.confirmedNonce = 1n;
     net.seed("alice", ACCOUNT);
-    await reopen(net);
-    fireEvent.click(screen.getByRole("button", { name: "Re-check name state" }));
+    await mount(net);
+    // The page checks by itself.
     await waitFor(() => {
       expect(readPendingClaim(config, ACCOUNT)).toBeNull();
     });
