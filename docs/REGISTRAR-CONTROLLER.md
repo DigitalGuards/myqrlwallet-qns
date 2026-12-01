@@ -42,7 +42,7 @@ The controller accepts exactly the labels for which the SDK's `normalize` (conse
 - bytes in `a-z`, `0-9` and `-`; this excludes the dot, so one claim is one label;
 - not empty;
 - no `--` at positions 3 and 4 (`xn--abc`);
-- at most 63 bytes. The SDK has no cap, so a longer label that the page accepts needs the step-by-step flow. The cap is a decision for the owner to confirm.
+- at most 63 bytes. The SDK has no cap, so a longer label that the page accepts needs the step-by-step flow. The cap of 63 bytes and the refusal of uppercase are rules of this contract.
 
 Uppercase is refused. The SDK folds it, so the page sends the folded label. The label vectors in `test/vectors/claim-labels.json` are claimed in the `QNSClaimController` suite with the exact error each must give, and `test/scripts/claimLabels.test.js` checks the same vectors against the SDK's `normalize` and checks the rule against every string of up to four characters over an alphabet of letters, digits, hyphen, underscore, dot, space and one non-ASCII character.
 
