@@ -38,7 +38,9 @@ import { decideRecovery, type RecoveryCheck, type RecoveryRecords } from "./reco
 import {
   knownNames,
   readPendingClaim,
+  readScan,
   rememberName,
+  saveScan,
   savePendingClaim,
   type PendingClaim,
 } from "./storage";
@@ -61,6 +63,8 @@ import {
 
 /** How often a recorded, unconfirmed transaction is checked again by itself. */
 export const RECHECK_INTERVAL_MS = 15_000;
+/** How often a claim looks for the receipt of a sent transaction. */
+export const RECEIPT_POLL_MS = 6_000;
 const PairingModal = lazy(async () => ({ default: (await import("./PairingModal")).PairingModal }));
 
 interface ClaimScope {
@@ -352,6 +356,11 @@ export function App({
   }
 
   useEffect(() => controller.start(), [controller]);
+  // A wallet chain change or a new pairing: the page's own network check asks again.
+  useEffect(() => {
+    const forget: unknown = Reflect.get(provider, "forgetNetwork");
+    if (typeof forget === "function") Reflect.apply(forget, provider, []);
+  }, [provider, wallet.revision]);
   useEffect(() => {
     controller.expectLateResponse(pending?.update.requestId);
     return () => {
@@ -399,25 +408,72 @@ export function App({
   const latestRecover = useRef(recoverPending);
   latestRecover.current = recoverPending;
   const watchedHash = pending?.update.hash;
+  const watchedTracked = pending?.trackedHash;
   const watchedStatus = pending?.update.status;
   useEffect(() => {
-    if (!watchedHash || (watchedStatus !== "unconfirmed" && watchedStatus !== "pending")) return;
+    if (
+      (!watchedHash && !watchedTracked) ||
+      (watchedStatus !== "unconfirmed" && watchedStatus !== "pending")
+    )
+      return;
     const started = Date.now();
+    // This run's own flags: a probe that outlives the run does nothing.
+    let alive = true;
+    let probing = false;
+    const first = pendingRef.current;
+    if (!first) return;
+    const firstScope = claimScope(first);
+    /** Still the same claim, the user still on its name, and nothing else running. */
+    const stillWatching = (): PendingClaim | null => {
+      const now = pendingRef.current;
+      if (!alive || !now || claimLock.current || pendingCheck.current) return null;
+      if (!sameClaimRequest(claimScope(now), firstScope)) return null;
+      if (now.update.hash !== first.update.hash || now.trackedHash !== first.trackedHash)
+        return null;
+      const { node } = getSelection();
+      return node === null || node === firstScope.node ? now : null;
+    };
     const timer = setInterval(() => {
       if (Date.now() - started > 5 * 60_000) {
         clearInterval(timer);
         return;
       }
-      const watched = pendingRef.current;
-      if (!watched || claimLock.current || pendingCheck.current) return;
-      const { node } = getSelection();
-      if (node !== null && node !== claimScope(watched).node) return;
-      void latestRecover.current(false, true);
+      const watched = stillWatching();
+      if (!watched || probing) return;
+      probing = true;
+      // One cheap look at each recorded hash. The name and its records are read only when one
+      // of them has left the pending state, so a long wait costs two requests a round.
+      const context = { config, provider };
+      const looks: Promise<string>[] = [];
+      if (watched.update.hash)
+        looks.push(
+          checkRegistrationTransaction(watched.name, watched.account, watched.update, context),
+        );
+      if (watched.trackedHash && watched.trackedHash !== watched.update.hash)
+        looks.push(
+          checkRegistrationTransaction(
+            watched.name,
+            watched.account,
+            { step: watched.update.step, status: "unconfirmed", hash: watched.trackedHash },
+            context,
+          ),
+        );
+      const recover = () => {
+        if (stillWatching()) void latestRecover.current(false, true);
+      };
+      void Promise.all(looks)
+        .then((outcomes) => {
+          if (outcomes.some((outcome) => outcome !== "pending")) recover();
+        }, recover)
+        .finally(() => {
+          probing = false;
+        });
     }, RECHECK_INTERVAL_MS);
     return () => {
+      alive = false;
       clearInterval(timer);
     };
-  }, [watchedHash, watchedStatus]);
+  }, [watchedHash, watchedTracked, watchedStatus, config, provider]);
   // A claim that has no hash and a saved nonce is re-checked once by itself, after a reload and
   // after a wallet error, so the user lands on the way forward without a tap.
   const autoRecheck = useRef<string | null>(null);
@@ -539,7 +595,15 @@ export function App({
   }, [wallet.provider, wallet.account, wallet.revision, config, provider, controller]);
   // One in-memory log cache per config and provider: the first listing reads every block and
   // later refreshes read only the newest ones.
-  const logCache = useMemo(() => new OwnedLogCache(), [config, provider]);
+  const logCache = useMemo(() => {
+    const cache = new OwnedLogCache();
+    // A reload of this tab starts from the scan the page already made.
+    cache.restore(readScan(config));
+    cache.onChange = (saved) => {
+      saveScan(config, saved);
+    };
+    return cache;
+  }, [config, provider]);
   useEffect(() => {
     const abort = new AbortController();
     setNames([]);
@@ -777,6 +841,8 @@ export function App({
         primary: makePrimary,
         plan,
         signal: abort.signal,
+        // Blocks come about a minute apart; a look every six seconds finds one soon enough.
+        pollIntervalMs: RECEIPT_POLL_MS,
         // A relay wallet is asked for block 0 once per pairing; the chain id is read every time.
         ...(wallet.transport === "relay"
           ? {

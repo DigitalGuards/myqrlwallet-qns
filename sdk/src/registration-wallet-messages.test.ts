@@ -131,3 +131,26 @@ describe("wallet messages while a name is claimed", () => {
     }
   });
 });
+
+describe("the claim path's check of the page's node", () => {
+  it("asks for a fresh chain id and block 0 before every request", async () => {
+    const { chain, options } = setup(() => Promise.resolve());
+    const seen: { method: string; fresh?: boolean }[] = [];
+    const page = options.provider;
+    options.provider = {
+      request: (args) => {
+        seen.push({ method: args.method, ...(args.fresh ? { fresh: true } : {}) });
+        return page.request(args);
+      },
+    };
+    await registerName("alice", options);
+    expect(chain.sent).toHaveLength(4);
+    const fresh = seen.filter((request) => request.fresh);
+    expect(
+      fresh.filter((request) => request.method === "qrl_chainId").length,
+    ).toBeGreaterThanOrEqual(4);
+    expect(
+      fresh.filter((request) => request.method === "qrl_getBlockByNumber").length,
+    ).toBeGreaterThanOrEqual(4);
+  });
+});

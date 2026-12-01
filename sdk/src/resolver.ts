@@ -18,7 +18,11 @@ const ADDRESS_HEX = 128;
  *     `scripts/register-and-resolve.js` `makeSdkProvider()`.
  */
 export interface RpcProvider {
-  request(args: { method: string; params?: unknown[] }): Promise<unknown>;
+  /**
+   * `fresh` asks a transport that keeps network answers for a while to read the node again.
+   * A transport that keeps nothing ignores it.
+   */
+  request(args: { method: string; params?: unknown[]; fresh?: boolean }): Promise<unknown>;
 }
 
 export interface QnsConfig {

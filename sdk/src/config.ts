@@ -16,18 +16,35 @@ export function isDeployed(config: NetworkConfig): boolean {
 
 /** The wallet reported another chain id than the configured one. */
 export async function assertChainId(provider: RpcProvider, config: NetworkConfig): Promise<void> {
-  if (quantity(await provider.request({ method: "qrl_chainId" })) !== BigInt(config.chainId)) {
+  await checkChainId(provider, config, false);
+}
+
+async function checkChainId(
+  provider: RpcProvider,
+  config: NetworkConfig,
+  fresh: boolean,
+): Promise<void> {
+  const answer = await provider.request(
+    fresh ? { method: "qrl_chainId", fresh: true } : { method: "qrl_chainId" },
+  );
+  if (quantity(answer) !== BigInt(config.chainId)) {
     throw new Error(`Select chain ${config.chainId} in your wallet`);
   }
 }
 
 /** Guards against a second network that uses the same chain id: block 0 must be the configured one. */
 export async function assertGenesis(provider: RpcProvider, config: NetworkConfig): Promise<void> {
+  await checkGenesis(provider, config, false);
+}
+
+async function checkGenesis(
+  provider: RpcProvider,
+  config: NetworkConfig,
+  fresh: boolean,
+): Promise<void> {
   if (config.genesisHash) {
-    const block = await provider.request({
-      method: "qrl_getBlockByNumber",
-      params: ["0x0", false],
-    });
+    const request = { method: "qrl_getBlockByNumber", params: ["0x0", false] };
+    const block = await provider.request(fresh ? { ...request, fresh: true } : request);
     if (
       !isRecord(block) ||
       typeof block.hash !== "string" ||
@@ -45,7 +62,15 @@ export class GenesisMismatchError extends Error {
   }
 }
 
-export async function assertNetwork(provider: RpcProvider, config: NetworkConfig): Promise<void> {
-  await assertChainId(provider, config);
-  await assertGenesis(provider, config);
+/**
+ * Chain id and genesis of a node. `fresh` makes a transport that keeps these answers read the
+ * node again; the claim path uses it so a changed network is noticed at once.
+ */
+export async function assertNetwork(
+  provider: RpcProvider,
+  config: NetworkConfig,
+  fresh = false,
+): Promise<void> {
+  await checkChainId(provider, config, fresh);
+  await checkGenesis(provider, config, fresh);
 }

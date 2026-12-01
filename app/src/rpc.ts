@@ -61,50 +61,205 @@ function rateLimitWait(response: Response, retry: number): number {
   return Math.min(Math.max(wait, RATE_LIMIT_BASE_WAIT_MS), RATE_LIMIT_MAX_WAIT_MS);
 }
 
-export function httpProvider(url: string): RpcProvider {
+/**
+ * Most requests the page keeps in flight at once. The RPC proxy refuses a client with more
+ * calls open than its limit, and a wallet behind the same connection shares that room.
+ */
+export const RPC_MAX_IN_FLIGHT = 2;
+/** How long the page keeps the answers that never change for a network. */
+export const RPC_IMMUTABLE_TTL_MS = 5 * 60_000;
+
+/** How long a read at a fixed block is kept, and how many such reads. */
+export const RPC_BLOCK_READ_TTL_MS = 2 * 60_000;
+const RPC_BLOCK_READ_LIMIT = 400;
+
+/** The network's own answers, which are never evicted by block reads. */
+const NETWORK_KEYS = ["qrl_chainId", "genesis"];
+
+/**
+ * Reads whose answer cannot change: the chain id and block 0 of the page's own endpoint, and a
+ * contract call or code read at a fixed block number. `block` is that number for the second kind.
+ */
+function immutableKey(
+  method: string,
+  params: readonly unknown[],
+): { key: string; ttl: number; block: bigint | null } | null {
+  if (method === "qrl_chainId") return { key: method, ttl: RPC_IMMUTABLE_TTL_MS, block: null };
+  if (method === "qrl_getBlockByNumber" && params[0] === "0x0" && params[1] === false)
+    return { key: "genesis", ttl: RPC_IMMUTABLE_TTL_MS, block: null };
+  const tag = params[1];
+  if (
+    (method === "qrl_call" || method === "qrl_getCode") &&
+    typeof tag === "string" &&
+    /^0x[0-9a-fA-F]+$/.test(tag)
+  )
+    return {
+      key: `${method}:${JSON.stringify(params)}`,
+      ttl: RPC_BLOCK_READ_TTL_MS,
+      block: BigInt(tag),
+    };
+  return null;
+}
+
+/** An error answer from the node itself (a reverted call, a range refusal). */
+class RpcAnswerError extends Error {}
+
+/** The page's node transport. `forgetNetwork` drops everything the transport kept. */
+export interface PageProvider extends RpcProvider {
+  forgetNetwork(): void;
+}
+
+export function httpProvider(url: string): PageProvider {
   let id = 0;
+  let active = 0;
+  const waiting: (() => void)[] = [];
+  const acquire = (): Promise<void> => {
+    if (active < RPC_MAX_IN_FLIGHT) {
+      active++;
+      return Promise.resolve();
+    }
+    return new Promise<void>((resolve) => waiting.push(resolve));
+  };
+  // A finished request hands its place to the next waiting one.
+  const release = (): void => {
+    const next = waiting.shift();
+    if (next) next();
+    else active--;
+  };
+  const kept = new Map<string, { until: number; answer: Promise<unknown> }>();
+  /** The newest finalized block an answer named. Reads at or below it can be kept. */
+  let finalized: bigint | null = null;
+  const forgetNetwork = (): void => {
+    kept.clear();
+    finalized = null;
+  };
+  const run = async (method: string, params: readonly unknown[]): Promise<unknown> => {
+    await acquire();
+    const place = { holding: true };
+    // A request that waits out a refusal gives its place back and takes one for the retry.
+    const slot = {
+      leave: () => {
+        place.holding = false;
+        release();
+      },
+      enter: async () => {
+        await acquire();
+        place.holding = true;
+      },
+    };
+    try {
+      return await send(method, params, slot);
+    } catch (error) {
+      // A failing endpoint may be another network now: the next check asks again. An error
+      // answer from the node is a normal answer.
+      if (!(error instanceof RpcAnswerError)) forgetNetwork();
+      throw error;
+    } finally {
+      if (place.holding) release();
+    }
+  };
+  const send = async (
+    method: string,
+    params: readonly unknown[],
+    slot: { leave(): void; enter(): Promise<void> },
+  ): Promise<unknown> => {
+    const requestId = ++id;
+    const post = () =>
+      fetch(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ jsonrpc: "2.0", id: requestId, method, params }),
+        signal: AbortSignal.timeout(20_000),
+        credentials: "omit",
+      });
+    const started = Date.now();
+    let response = await post();
+    // A fetch that rejects (timeout or abort) throws out of post and is never retried.
+    for (let retry = 0; response.status === 429 && retry < RATE_LIMIT_RETRIES; retry++) {
+      const wait = rateLimitWait(response, retry);
+      // The last answer goes through the usual error handling when the next wait would pass the limit.
+      if (Date.now() - started + wait > RATE_LIMIT_TOTAL_MS) break;
+      await response.body?.cancel().catch(() => undefined);
+      slot.leave();
+      await new Promise((resolve) => setTimeout(resolve, wait));
+      await slot.enter();
+      response = await post();
+    }
+    let body: unknown;
+    try {
+      body = await response.json();
+    } catch {
+      throw new Error(`Network request failed (${response.status})`);
+    }
+    if (!isRecord(body) || body.jsonrpc !== "2.0" || body.id !== requestId)
+      throw new Error("Invalid network response");
+    if (body.error !== undefined)
+      throw Object.assign(
+        new RpcAnswerError(
+          isRecord(body.error) && typeof body.error.message === "string"
+            ? body.error.message
+            : "Network request failed",
+        ),
+        isRecord(body.error) ? { code: body.error.code, data: body.error.data } : {},
+      );
+    if (!response.ok) throw new Error(`Network request failed (${response.status})`);
+    if (!("result" in body)) throw new Error("Missing network result");
+    return body.result;
+  };
+  /** Room for one more kept answer: expired ones go first, then the oldest block read. */
+  const makeRoom = (): void => {
+    if (kept.size < RPC_BLOCK_READ_LIMIT) return;
+    const now = Date.now();
+    for (const [key, entry] of kept) if (entry.until <= now) kept.delete(key);
+    if (kept.size < RPC_BLOCK_READ_LIMIT) return;
+    for (const key of kept.keys()) {
+      if (NETWORK_KEYS.includes(key)) continue;
+      kept.delete(key);
+      return;
+    }
+  };
   return {
-    async request({ method, params = [] }) {
-      const requestId = ++id;
-      const send = () =>
-        fetch(url, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ jsonrpc: "2.0", id: requestId, method, params }),
-          signal: AbortSignal.timeout(20_000),
-          credentials: "omit",
-        });
-      const started = Date.now();
-      let response = await send();
-      // A fetch that rejects (timeout or abort) throws out of send and is never retried.
-      for (let retry = 0; response.status === 429 && retry < RATE_LIMIT_RETRIES; retry++) {
-        const wait = rateLimitWait(response, retry);
-        // The last answer goes through the usual error handling when the next wait would pass the limit.
-        if (Date.now() - started + wait > RATE_LIMIT_TOTAL_MS) break;
-        await response.body?.cancel().catch(() => undefined);
-        await new Promise((resolve) => setTimeout(resolve, wait));
-        response = await send();
-      }
-      let body: unknown;
-      try {
-        body = await response.json();
-      } catch {
-        throw new Error(`Network request failed (${response.status})`);
-      }
-      if (!isRecord(body) || body.jsonrpc !== "2.0" || body.id !== requestId)
-        throw new Error("Invalid network response");
-      if (body.error !== undefined)
-        throw Object.assign(
-          new Error(
-            isRecord(body.error) && typeof body.error.message === "string"
-              ? body.error.message
-              : "Network request failed",
-          ),
-          isRecord(body.error) ? { code: body.error.code, data: body.error.data } : {},
+    forgetNetwork,
+    request({ method, params = [], fresh = false }) {
+      const rule = immutableKey(method, params);
+      let answered: Promise<unknown>;
+      if (rule === null) answered = run(method, params);
+      else {
+        const { key, ttl, block } = rule;
+        const held = fresh ? undefined : kept.get(key);
+        if (held && held.until > Date.now()) return held.answer;
+        const answer = run(method, params);
+        // A read at a block the node has not finalized can still be reorganised. It is shared
+        // while it is in flight and then forgotten.
+        const lasting = block === null || (finalized !== null && block <= finalized);
+        if (!kept.has(key)) makeRoom();
+        kept.set(key, { until: lasting ? Date.now() + ttl : Infinity, answer });
+        const settled = (good: boolean) => {
+          if (kept.get(key)?.answer !== answer) return;
+          if (!good || !lasting) kept.delete(key);
+        };
+        answer.then(
+          () => {
+            settled(true);
+          },
+          () => {
+            settled(false);
+          },
         );
-      if (!response.ok) throw new Error(`Network request failed (${response.status})`);
-      if (!("result" in body)) throw new Error("Missing network result");
-      return body.result;
+        answered = answer;
+      }
+      if (method === "qrl_getBlockByNumber" && params[0] === "finalized")
+        answered.then(
+          (block) => {
+            const number = isRecord(block) ? block.number : undefined;
+            if (typeof number === "string" && /^0x[0-9a-fA-F]+$/.test(number)) {
+              const value = BigInt(number);
+              if (finalized === null || value > finalized) finalized = value;
+            }
+          },
+          () => undefined,
+        );
+      return answered;
     },
   };
 }
