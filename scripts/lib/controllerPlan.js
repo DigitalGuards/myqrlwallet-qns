@@ -133,17 +133,34 @@ const safeDecode = (value) => {
 function makeRedactor(rpcUrl) {
     const anywhere = new Set();
     const words = new Set();
-    const add = (value) => {
+    // Host names compare without case: a URL parser lowercases them.
+    const caseless = new Set();
+    const add = (value, ignoreCase = false) => {
         if (typeof value !== "string" || value.length === 0) return;
         for (const form of new Set([value, encodeURIComponent(value)])) {
             (/[^A-Za-z0-9]/.test(form) ? anywhere : words).add(form);
+            if (ignoreCase) caseless.add(form);
         }
     };
     if (typeof rpcUrl === "string" && rpcUrl.length > 0) {
         add(rpcUrl);
+        // The text as written: a URL parser rewrites some hosts (0x2 becomes 0.0.0.2).
+        const written = /^[A-Za-z][A-Za-z0-9+.-]*:\/\/(?:([^/?#@]*)@)?(\[[^\]]*\]|[^/?#:]*)(:\d*)?/.exec(rpcUrl);
+        if (written) {
+            add(written[2], true);
+            if (written[3]) add(`${written[2]}${written[3]}`, true);
+            if (written[1] !== undefined) {
+                const colon = written[1].indexOf(":");
+                for (const value of colon < 0 ? [written[1]] : [written[1].slice(0, colon), written[1].slice(colon + 1)]) {
+                    add(value);
+                    add(safeDecode(value));
+                }
+            }
+        }
         try {
             const url = new URL(rpcUrl);
-            for (const value of [url.href, url.origin, url.host, url.hostname]) add(value);
+            for (const value of [url.href, url.origin]) add(value);
+            for (const value of [url.host, url.hostname]) add(value, true);
             for (const value of [url.username, url.password]) {
                 add(value);
                 add(safeDecode(value));
@@ -161,11 +178,12 @@ function makeRedactor(rpcUrl) {
             // Not a URL: the whole text added above is all there is to remove.
         }
     }
-    const bounded = (value) => new RegExp(`(?<![A-Za-z0-9_-])${escapeRegExp(value)}(?![A-Za-z0-9_-])`, "g");
+    const flags = (value) => (caseless.has(value) ? "gi" : "g");
+    const bounded = (value) => new RegExp(`(?<![A-Za-z0-9_-])${escapeRegExp(value)}(?![A-Za-z0-9_-])`, flags(value));
     const byLength = (a, b) => b.length - a.length;
     return (text) => {
         let out = String(text);
-        for (const value of [...anywhere].sort(byLength)) out = out.split(value).join("<redacted>");
+        for (const value of [...anywhere].sort(byLength)) out = out.replace(new RegExp(escapeRegExp(value), flags(value)), "<redacted>");
         for (const value of [...words].sort(byLength)) out = out.replace(bounded(value), "<redacted>");
         return out
             .replace(/\b(?:\d{1,3}\.){3}\d{1,3}(?::\d+)?\b/g, "<address>")
