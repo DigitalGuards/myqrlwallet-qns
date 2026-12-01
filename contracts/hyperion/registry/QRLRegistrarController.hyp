@@ -97,15 +97,20 @@ contract QRLRegistrarController {
         IControllerResolver _resolver
     ) {
         IQNSRegistry registry = _registrar.qns();
+        if (address(registry) == address(0)) revert WiringMismatch();
         bytes32 base = _registrar.baseNode();
         // The ".qrl" suffix written into name records is only right under the qrl node.
         bytes32 qrlNode = keccak256(abi.encodePacked(bytes32(0), keccak256(bytes("qrl"))));
+        bytes32 reverseNode = keccak256(abi.encodePacked(bytes32(0), keccak256(bytes("reverse"))));
+        bytes32 addrReverseNode = keccak256(abi.encodePacked(reverseNode, keccak256(bytes("addr"))));
         if (
-            address(registry) == address(0) ||
             address(_reverseRegistrar.qns()) != address(registry) ||
             address(_resolver.qns()) != address(registry) ||
             _resolver.trustedReverseRegistrar() != address(_reverseRegistrar) ||
-            base != qrlNode
+            base != qrlNode ||
+            // Both partners must hold their nodes, or every claim would revert.
+            registry.owner(base) != address(_registrar) ||
+            registry.owner(addrReverseNode) != address(_reverseRegistrar)
         ) {
             revert WiringMismatch();
         }

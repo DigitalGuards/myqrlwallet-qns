@@ -10,14 +10,18 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { Web3 } = require("@theqrl/web3");
 const { loadGovernanceConfig } = require("./lib/governance");
-const { parseArguments, runControllerPlan } = require("./lib/controllerPlan");
+const { makeRedactor, parseArguments, runControllerPlan } = require("./lib/controllerPlan");
 const { verifyArtifactManifest } = require("./lib/hyperionArtifacts");
 const { loadDeployerFromEnvironment } = require("./lib/loadDeployer");
 const { assertNetworkIdentity } = require("./lib/networkIdentity");
 const { loadSdk } = require("./lib/sdk");
 const { printError } = require("./lib/errors");
+const { inspect } = require("node:util");
 
 const repoRoot = path.resolve(__dirname, "..");
+
+// Everything this script prints passes through the redactor once the record is read.
+let redact = makeRedactor(null);
 const artifactsDir = path.join(repoRoot, "build", "hyperion");
 
 function loadArtifact(name) {
@@ -70,7 +74,8 @@ function web3Chain({ web3, config, sdk }) {
             return typeof code === "string" && /[1-9a-fA-F]/.test(code.replace(/^0x/, ""));
         },
         async call(to, signature, args = []) {
-            const data = abi.selector(signature) + args.map((arg) => abi.addressWord(arg)).join("");
+            const word = (arg) => (arg.startsWith("0x") ? abi.bytes32Word(arg) : abi.addressWord(arg));
+            const data = abi.selector(signature) + args.map(word).join("");
             return web3.qrl.call({ to, data }, "latest");
         },
         async sender() {
@@ -99,18 +104,30 @@ function web3Chain({ web3, config, sdk }) {
 
 async function main(argv = process.argv.slice(2)) {
     const mode = parseArguments(argv);
+    try {
+        redact = makeRedactor(JSON.parse(fs.readFileSync(path.resolve(repoRoot, process.env.QNS_CONFIG ?? ""), "utf8")).rpcUrl);
+    } catch {
+        // The loader below reports a missing or invalid record.
+    }
     const parsed = await loadGovernanceConfig(process.env.QNS_CONFIG);
     // The SDK parser keeps only its own six contracts; read the raw entry too.
     const raw = JSON.parse(fs.readFileSync(path.resolve(repoRoot, process.env.QNS_CONFIG), "utf8"));
     const config = { ...parsed, contracts: { ...parsed.contracts, QRLRegistrarController: raw.contracts?.QRLRegistrarController ?? null } };
     const sdk = await loadSdk();
     const chain = mode.deploy ? web3Chain({ web3: new Web3(config.rpcUrl), config, sdk }) : null;
-    return runControllerPlan({ config, sdk, mode, chain });
+    return runControllerPlan({ config, sdk, mode, chain, log: (line) => console.log(redact(line)) });
+}
+
+// Prints a failure with the record's RPC address, host and path removed,
+// including the cause chain that a failed connection fills with them.
+function reportFailure(error, log = console.error) {
+    printError("Controller plan failed:", error, (...args) =>
+        log(redact(args.map((arg) => (typeof arg === "string" ? arg : inspect(arg, { depth: 4 }))).join(" "))));
 }
 
 if (require.main === module) main().catch((error) => {
-    printError("Controller plan failed:", error);
+    reportFailure(error);
     process.exitCode = 1;
 });
 
-module.exports = { main, web3Chain };
+module.exports = { main, reportFailure, web3Chain };

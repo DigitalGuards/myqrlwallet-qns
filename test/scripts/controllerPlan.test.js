@@ -26,7 +26,7 @@ const word = (address) => address.slice(1);
 const wordOf = (value) => value.toString(16).padStart(128, "0");
 
 // A chain that answers like a fresh deployment and records every write.
-function fakeChain(overrides = {}) {
+function fakeChain(sdk, overrides = {}) {
     const events = [];
     const state = { owner: SIGNER, enabled: false, primaryAfterGrant: true, ...overrides };
     const chain = {
@@ -43,10 +43,16 @@ function fakeChain(overrides = {}) {
             state.enabled = true;
         },
         async call(to, signature, args = []) {
+            if (signature === state.failRead) throw new Error("read failed");
             if (signature === "registrar()") return `0x${word(state.registrar ?? CONTRACTS.FIFSQRLRegistrar)}`;
             if (signature === "reverseRegistrar()") return `0x${word(CONTRACTS.ReverseRegistrar)}`;
             if (signature === "resolver()") return `0x${word(CONTRACTS.QRLPublicResolver)}`;
             if (signature === "primaryEnabled()") return `0x${wordOf((state.enabled ? state.primaryAfterGrant : state.preGranted === true) ? 1n : 0n)}`;
+            if (signature === "owner(bytes32)") {
+                if (state.failRead === "owner(bytes32)") throw new Error("read failed");
+                const qrl = sdk.nodeToHex(sdk.namehash("qrl"));
+                return `0x${word(args[0] === qrl ? (state.qrlOwner ?? CONTRACTS.FIFSQRLRegistrar) : (state.reverseNodeOwner ?? CONTRACTS.ReverseRegistrar))}`;
+            }
             if (signature === "owner()") return `0x${word(state.owner)}`;
             if (signature === "controllers(address)") {
                 assert.deepEqual(args, [CONTROLLER]);
@@ -93,7 +99,7 @@ test("the dry run prints the plan without touching a chain and never prints the 
     assert.match(text, new RegExp(`resolver +${CONTRACTS.QRLPublicResolver}`));
     assert.match(text, /ReverseRegistrar\.setController\(<controller address, known after --deploy>, true\)/);
     assert.match(text, /"contracts": \{ "QRLRegistrarController": "<controller address, known after --deploy>" \}/);
-    assert.match(text, /"powerCheck": \{ "reverseControllers": /);
+    assert.match(text, /"powerCheck": \{ "reverseControllers": \["<controller address, known after --deploy>"\] \}/);
     assert.equal(text.includes(SECRET), false);
     assert.equal(text.includes("rpc.example.test"), false);
 });
@@ -116,7 +122,7 @@ test("the plan refuses a record without the contracts it wires or that already l
 
 test("--deploy deploys, verifies and prints the exact grant call without sending it", async () => {
     const sdk = await loadSdk();
-    const chain = fakeChain();
+    const chain = fakeChain(sdk);
     const { lines, log } = collect();
     const config = makeConfig({ powerCheck: { reverseControllers: [OWNER] } });
     const plan = await runControllerPlan({ config, sdk, mode: parseArguments(["--deploy"], {}), chain, log });
@@ -140,7 +146,7 @@ test("--deploy deploys, verifies and prints the exact grant call without sending
 
 test("--send-grant sends the one admin call when the signer owns the ReverseRegistrar and verifies it", async () => {
     const sdk = await loadSdk();
-    const chain = fakeChain({ owner: SIGNER });
+    const chain = fakeChain(sdk, { owner: SIGNER });
     const { lines, log } = collect();
     const plan = await runControllerPlan({ config: makeConfig(), sdk, mode: parseArguments(["--deploy", "--send-grant"], {}), chain, log });
     const sends = chain.events.filter((event) => event.startsWith("send "));
@@ -150,7 +156,7 @@ test("--send-grant sends the one admin call when the signer owns the ReverseRegi
 
 test("--send-grant only prints the call when the signer does not own the ReverseRegistrar", async () => {
     const sdk = await loadSdk();
-    const chain = fakeChain({ owner: OWNER });
+    const chain = fakeChain(sdk, { owner: OWNER });
     const { lines, log } = collect();
     await runControllerPlan({ config: makeConfig(), sdk, mode: parseArguments(["--deploy", "--send-grant"], {}), chain, log });
     assert.deepEqual(chain.events.filter((event) => event.startsWith("send ")), []);
@@ -160,7 +166,7 @@ test("--send-grant only prints the call when the signer does not own the Reverse
 test("a failed postcondition or a wrong deployment stops the run", async () => {
     const sdk = await loadSdk();
     const run = (overrides, args = ["--deploy"]) =>
-        runControllerPlan({ config: makeConfig(), sdk, mode: parseArguments(args, {}), chain: fakeChain(overrides), log() {} });
+        runControllerPlan({ config: makeConfig(), sdk, mode: parseArguments(args, {}), chain: fakeChain(sdk, overrides), log() {} });
     await assert.rejects(run({ noCode: true }), /No code at the configured/);
     await assert.rejects(run({ registrar: addr("ee") }), /different registrar/);
     await assert.rejects(run({ preGranted: true }), /must not hold the grant yet/);
@@ -219,4 +225,73 @@ test("the printed powerCheck entry makes the power check pass, and only the gran
     ungranted.setController("ReverseRegistrar", CONTROLLER, false);
     ungranted.config.powerCheck = { reverseControllers: entry(ungranted) };
     assert.ok(has(await run(ungranted), power, "MISSING_CONTROLLER"));
+});
+
+test("the dry run prints the real merged list of existing entries", async () => {
+    const sdk = await loadSdk();
+    const { lines, log } = collect();
+    await runControllerPlan({ config: makeConfig({ powerCheck: { reverseControllers: [OWNER] } }), sdk, mode: parseArguments([], {}), log });
+    assert.match(lines.join("\n"), new RegExp(`"reverseControllers": \\["${OWNER}","<controller address, known after --deploy>"\\]`));
+});
+
+test("--deploy and --send-grant refuse a registry that does not hold the wiring, before any deploy", async () => {
+    const sdk = await loadSdk();
+    const run = (overrides, args) =>
+        runControllerPlan({ config: makeConfig(), sdk, mode: parseArguments(args, {}), chain: fakeChain(sdk, overrides), log() {} });
+    for (const [overrides, pattern] of [[{ qrlOwner: addr("ee") }, /owner of qrl/], [{ reverseNodeOwner: addr("ee") }, /owner of addr\.reverse/]]) {
+        const chain = fakeChain(sdk, overrides);
+        await assert.rejects(runControllerPlan({ config: makeConfig(), sdk, mode: parseArguments(["--deploy"], {}), chain, log() {} }), pattern);
+        assert.equal(chain.events.some((event) => event.startsWith("deploy")), false);
+        await assert.rejects(run(overrides, ["--deploy", "--send-grant"]), pattern);
+    }
+    // The grant path reads the wiring again: the registry changes after the deploy.
+    const chain = fakeChain(sdk, { owner: SIGNER });
+    let reads = 0;
+    const original = chain.call.bind(chain);
+    chain.call = async (to, signature, args) => {
+        if (signature === "owner(bytes32)" && (reads += 1) > 2) return `0x${word(addr("ee"))}`;
+        return original(to, signature, args);
+    };
+    await assert.rejects(
+        runControllerPlan({ config: makeConfig(), sdk, mode: parseArguments(["--deploy", "--send-grant"], {}), chain, log() {} }),
+        /owner of qrl/,
+    );
+    assert.deepEqual(chain.events.filter((event) => event.startsWith("send ")), []);
+});
+
+test("a read that fails after the deploy still prints the controller address first and names it in the error", async () => {
+    const sdk = await loadSdk();
+    const { lines, log } = collect();
+    await assert.rejects(
+        runControllerPlan({ config: makeConfig(), sdk, mode: parseArguments(["--deploy"], {}), chain: fakeChain(sdk, { failRead: "registrar()" }), log }),
+        new RegExp(`read failed \\(QRLRegistrarController is deployed at ${CONTROLLER}\\)`),
+    );
+    assert.match(lines[0], new RegExp(`Deployed QRLRegistrarController at ${CONTROLLER}`));
+});
+
+test("a failed connection prints neither the RPC host, its port nor the token", async (t) => {
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), "qns-plan-"));
+    t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+    const file = path.join(directory, "record.json");
+    const record = makeConfig({ rpcUrl: `http://localhost:1/${SECRET}` });
+    delete record.deployer;
+    fs.writeFileSync(file, JSON.stringify(record));
+    const previous = process.env.QNS_CONFIG;
+    process.env.QNS_CONFIG = file;
+    t.after(() => {
+        if (previous === undefined) delete process.env.QNS_CONFIG;
+        else process.env.QNS_CONFIG = previous;
+    });
+    const output = [];
+    t.mock.method(console, "log", (line) => output.push(String(line)));
+    const { main, reportFailure } = require("../../scripts/plan-controller-deploy");
+    let failure;
+    await main(["--deploy"]).catch((error) => { failure = error; });
+    assert.ok(failure, "the connection to a closed port must fail");
+    reportFailure(failure, (line) => output.push(String(line)));
+    const text = output.join("\n");
+    assert.ok(text.length > 0);
+    for (const secret of [SECRET, "localhost", "127.0.0.1", "::1", ":1/", "ECONNREFUSED 127"]) {
+        assert.equal(text.includes(secret), false, `output must not contain ${secret}`);
+    }
 });

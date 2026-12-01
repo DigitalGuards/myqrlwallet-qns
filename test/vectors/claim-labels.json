@@ -2,24 +2,132 @@
   "description": "Label rule shared by QRLRegistrarController._checkLabel, the semantic suite QNSClaimController and the SDK's normalize. A label is accepted on chain exactly when normalize(label) === label, it has no dot and it is at most 63 bytes. Error names are the controller's.",
   "maxLabelLength": 63,
   "labels": [
-    { "label": "a", "error": null },
-    { "label": "0", "error": null },
-    { "label": "a-b", "error": null },
-    { "label": "ab-", "error": null },
-    { "label": "-ab", "error": null },
-    { "label": "a--b", "error": null },
-    { "label": "abc123", "error": null },
-    { "label": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "error": null },
-    { "label": "", "error": "EmptyLabel" },
-    { "label": "Alice", "error": "InvalidLabelCharacter", "index": 0, "sdk": "folds" },
-    { "label": "alicE", "error": "InvalidLabelCharacter", "index": 4, "sdk": "folds" },
-    { "label": "a.b", "error": "InvalidLabelCharacter", "index": 1, "sdk": "rejects" },
-    { "label": "a b", "error": "InvalidLabelCharacter", "index": 1, "sdk": "rejects" },
-    { "label": "a_b", "error": "InvalidLabelCharacter", "index": 1, "sdk": "rejects" },
-    { "labelHex": "c3a9", "error": "InvalidLabelCharacter", "index": 0, "sdk": "rejects" },
-    { "label": "xn--abc", "error": "ReservedHyphenPattern", "sdk": "rejects" },
-    { "label": "ab--cd", "error": "ReservedHyphenPattern", "sdk": "rejects" },
-    { "label": "ab--", "error": "ReservedHyphenPattern", "sdk": "rejects" },
-    { "label": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "error": "LabelTooLong", "length": 64, "sdk": "accepts" }
+    {
+      "label": "a",
+      "error": null
+    },
+    {
+      "label": "0",
+      "error": null
+    },
+    {
+      "label": "a-b",
+      "error": null
+    },
+    {
+      "label": "ab-",
+      "error": null
+    },
+    {
+      "label": "-ab",
+      "error": null
+    },
+    {
+      "label": "a--b",
+      "error": null
+    },
+    {
+      "label": "abc123",
+      "error": null
+    },
+    {
+      "label": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "error": null
+    },
+    {
+      "label": "",
+      "error": "EmptyLabel"
+    },
+    {
+      "label": "Alice",
+      "error": "InvalidLabelCharacter",
+      "index": 0,
+      "sdk": "folds"
+    },
+    {
+      "label": "alicE",
+      "error": "InvalidLabelCharacter",
+      "index": 4,
+      "sdk": "folds"
+    },
+    {
+      "label": "a.b",
+      "error": "InvalidLabelCharacter",
+      "index": 1,
+      "sdk": "rejects"
+    },
+    {
+      "label": "a b",
+      "error": "InvalidLabelCharacter",
+      "index": 1,
+      "sdk": "rejects"
+    },
+    {
+      "label": "a_b",
+      "error": "InvalidLabelCharacter",
+      "index": 1,
+      "sdk": "rejects"
+    },
+    {
+      "labelHex": "c3a9",
+      "error": "InvalidLabelCharacter",
+      "index": 0,
+      "sdk": "rejects"
+    },
+    {
+      "label": "xn--abc",
+      "error": "ReservedHyphenPattern",
+      "sdk": "rejects"
+    },
+    {
+      "label": "ab--cd",
+      "error": "ReservedHyphenPattern",
+      "sdk": "rejects"
+    },
+    {
+      "label": "ab--",
+      "error": "ReservedHyphenPattern",
+      "sdk": "rejects"
+    },
+    {
+      "label": "az09",
+      "error": null
+    },
+    {
+      "label": "a`b",
+      "error": "InvalidLabelCharacter",
+      "index": 1,
+      "sdk": "rejects"
+    },
+    {
+      "label": "a{b",
+      "error": "InvalidLabelCharacter",
+      "index": 1,
+      "sdk": "rejects"
+    },
+    {
+      "label": "a/b",
+      "error": "InvalidLabelCharacter",
+      "index": 1,
+      "sdk": "rejects"
+    },
+    {
+      "label": "a:b",
+      "error": "InvalidLabelCharacter",
+      "index": 1,
+      "sdk": "rejects"
+    },
+    {
+      "label": "a,b",
+      "error": "InvalidLabelCharacter",
+      "index": 1,
+      "sdk": "rejects"
+    },
+    {
+      "label": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "error": "LabelTooLong",
+      "length": 64,
+      "sdk": "accepts"
+    }
   ]
 }
