@@ -16,7 +16,14 @@ import {
   toQuantity,
   ZERO_ADDRESS,
 } from "./abi.js";
-import { assertNetwork, CONTRACT_NAMES, requireContract, type NetworkConfig } from "./config.js";
+import {
+  assertChainId,
+  assertGenesis,
+  assertNetwork,
+  CONTRACT_NAMES,
+  requireContract,
+  type NetworkConfig,
+} from "./config.js";
 import { isHexBytes } from "./guards.js";
 import { namehash, nodeToHex } from "./namehash.js";
 import { normalize, QnsNameError } from "./normalize.js";
@@ -432,6 +439,16 @@ export interface RegistrationOptions extends RegistrationContext {
   signal?: AbortSignal;
   pollIntervalMs?: number;
   receiptTimeoutMs?: number;
+  /**
+   * Replaces only the genesis read through the wallet (a round trip to the wallet). The wallet's
+   * chain id is always compared on every call. Without this hook the read runs on every call.
+   * An app that keeps a result for the pairing supplies it so a step sends one wallet message.
+   */
+  checkWalletGenesis?: (
+    wallet: RpcProvider,
+    config: NetworkConfig,
+    signal?: AbortSignal,
+  ) => Promise<void>;
 }
 
 export class PendingTransactionError extends Error {
@@ -552,7 +569,13 @@ export async function waitForReceipt(
 async function assertSigner(options: RegistrationOptions): Promise<string> {
   options.signal?.throwIfAborted();
   await assertNetwork(options.provider, options.config);
-  await assertNetwork(options.wallet, options.config);
+  await assertChainId(options.wallet, options.config);
+  await (options.checkWalletGenesis ?? assertGenesis)(
+    options.wallet,
+    options.config,
+    options.signal,
+  );
+  options.signal?.throwIfAborted();
   const accounts = await options.wallet.request({ method: "qrl_accounts" });
   if (
     !Array.isArray(accounts) ||

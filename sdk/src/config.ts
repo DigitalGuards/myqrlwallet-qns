@@ -14,10 +14,15 @@ export function isDeployed(config: NetworkConfig): boolean {
   return CONTRACT_NAMES.every((name) => config.contracts[name] !== null);
 }
 
-export async function assertNetwork(provider: RpcProvider, config: NetworkConfig): Promise<void> {
+/** The wallet reported another chain id than the configured one. */
+export async function assertChainId(provider: RpcProvider, config: NetworkConfig): Promise<void> {
   if (quantity(await provider.request({ method: "qrl_chainId" })) !== BigInt(config.chainId)) {
     throw new Error(`Select chain ${config.chainId} in your wallet`);
   }
+}
+
+/** Guards against a second network that uses the same chain id: block 0 must be the configured one. */
+export async function assertGenesis(provider: RpcProvider, config: NetworkConfig): Promise<void> {
   if (config.genesisHash) {
     const block = await provider.request({
       method: "qrl_getBlockByNumber",
@@ -28,7 +33,19 @@ export async function assertNetwork(provider: RpcProvider, config: NetworkConfig
       typeof block.hash !== "string" ||
       block.hash.toLowerCase() !== config.genesisHash
     ) {
-      throw new Error("The network genesis does not match the QNS configuration");
+      throw new GenesisMismatchError();
     }
   }
+}
+
+export class GenesisMismatchError extends Error {
+  constructor() {
+    super("The network genesis does not match the QNS configuration");
+    this.name = "GenesisMismatchError";
+  }
+}
+
+export async function assertNetwork(provider: RpcProvider, config: NetworkConfig): Promise<void> {
+  await assertChainId(provider, config);
+  await assertGenesis(provider, config);
 }

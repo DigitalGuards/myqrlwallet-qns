@@ -1,0 +1,313 @@
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import type { RpcProvider } from "@qns/sdk";
+import { ACCOUNT, config as localConfig } from "../../sdk/src/__tests__/mockProvider";
+import { deferred } from "./__tests__/mockExtension";
+import { TestWallet } from "./__tests__/mockWallet";
+import { App } from "./App";
+import { readPendingClaim, savePendingClaim } from "./storage";
+import { WalletController, type PhoneHandoff } from "./wallet";
+
+const GENESIS = `0x${"a".repeat(64)}`;
+const config = { ...localConfig, genesisHash: GENESIS };
+const HASH = `0x${"d".repeat(64)}`;
+
+/** One chain, seen through two doors: the page's own node and the paired wallet. */
+class Net extends TestWallet {
+  walletCalls: string[] = [];
+  genesisReads = 0;
+  muteGenesis = false;
+  /** Holds the transaction request until the test answers it. */
+  gate: ReturnType<typeof deferred<unknown>> | null = null;
+  readNode(args: { method: string; params?: unknown[] }): Promise<unknown> {
+    if (args.method === "qrl_getBlockByNumber") return Promise.resolve({ hash: GENESIS });
+    return super.request(args);
+  }
+  override request(args: { method: string; params?: unknown[] }): Promise<unknown> {
+    this.walletCalls.push(args.method);
+    if (args.method === "qrl_getBlockByNumber") {
+      this.genesisReads++;
+      return this.muteGenesis ? new Promise(() => undefined) : this.readNode(args);
+    }
+    if (args.method === "qrl_sendTransaction" && this.gate) {
+      const gate = this.gate;
+      return gate.promise.then((value) => (value === "send" ? this.readNode(args) : value));
+    }
+    return this.readNode(args);
+  }
+}
+
+function phone(isPhone: boolean) {
+  const opened: string[] = [];
+  const handoff: PhoneHandoff = {
+    isPhone: () => isPhone,
+    open: (uri) => {
+      opened.push(uri);
+      return Promise.resolve(true);
+    },
+  };
+  return { handoff, opened };
+}
+
+beforeEach(() => {
+  localStorage.clear();
+});
+afterEach(cleanup);
+
+async function mount(net: Net, isPhone = true) {
+  net.connected = true;
+  net.stored = true;
+  const { handoff, opened } = phone(isPhone);
+  const controller = new WalletController(config, () => net, handoff);
+  const page: RpcProvider = { request: (args) => net.readNode(args) };
+  render(<App config={config} provider={page} controller={controller} />);
+  await act(() => controller.pair());
+  await screen.findByText("Ready");
+  await waitFor(() => {
+    expect(controller.getSnapshot().account).toBe(ACCOUNT);
+  });
+  return { controller, opened };
+}
+
+async function search(value = "alice") {
+  fireEvent.change(screen.getByLabelText("Name"), { target: { value } });
+  fireEvent.click(screen.getByRole("button", { name: "Search" }));
+  await screen.findByText("Available", { selector: "dd" });
+}
+const claimButton = () => screen.getByRole("button", { name: "Claim name" });
+
+describe("one wallet message per step", () => {
+  it("sends no wallet request besides the transaction once the pairing is checked", async () => {
+    const net = new Net();
+    await mount(net);
+    expect(net.genesisReads).toBe(1);
+    await search();
+    net.walletCalls.length = 0;
+    fireEvent.click(claimButton());
+    await screen.findByText("alice.qrl is ready. It resolves to your address.");
+    expect(net.sent).toHaveLength(4);
+    expect(net.genesisReads).toBe(1);
+    expect(net.walletCalls.filter((method) => method === "qrl_sendTransaction")).toHaveLength(4);
+    expect(
+      net.walletCalls.filter(
+        (method) => !["qrl_sendTransaction", "qrl_chainId", "qrl_accounts"].includes(method),
+      ),
+    ).toEqual([]);
+  });
+});
+
+describe("taking a phone user to the wallet", () => {
+  it("shows a link to the wallet app while a step waits for approval", async () => {
+    const net = new Net();
+    net.gate = deferred<unknown>();
+    await mount(net);
+    await search();
+    fireEvent.click(claimButton());
+    const link = await screen.findByRole("link", { name: "Open your wallet" });
+    expect(link.getAttribute("href")).toBe("qrlconnect://?wake=channel-1");
+    net.gate.resolve("send");
+    await waitFor(() => {
+      expect(screen.queryByRole("link", { name: "Open your wallet" })).toBeNull();
+    });
+  });
+
+  it("shows no link on a desktop page", async () => {
+    const net = new Net();
+    net.gate = deferred<unknown>();
+    await mount(net, false);
+    await search();
+    fireEvent.click(claimButton());
+    await screen.findByText("Approve in your wallet now", { selector: "dd" });
+    expect(screen.queryByRole("link", { name: "Open your wallet" })).toBeNull();
+  });
+});
+
+describe("no dead ends", () => {
+  it("lets the user stop waiting for the wallet and settles a late hash", async () => {
+    const net = new Net();
+    net.gate = deferred<unknown>();
+    await mount(net);
+    await search();
+    fireEvent.click(claimButton());
+    await screen.findByText("Approve in your wallet now", { selector: "dd" });
+    fireEvent.click(screen.getByRole("button", { name: "Stop waiting" }));
+    await screen.findAllByText(/Stopped waiting for your wallet/);
+    expect(screen.getByRole("button", { name: "Search" }).hasAttribute("disabled")).toBe(false);
+    expect(screen.getByRole("button", { name: "Re-check name state" })).toBeDefined();
+    net.gate.resolve(HASH);
+    await waitFor(() => {
+      expect(readPendingClaim(config, ACCOUNT)?.update.hash).toBe(HASH);
+    });
+  });
+
+  it("clears the saved request when a stopped request is declined later", async () => {
+    const net = new Net();
+    net.gate = deferred<unknown>();
+    await mount(net);
+    await search();
+    fireEvent.click(claimButton());
+    await screen.findByText("Approve in your wallet now", { selector: "dd" });
+    fireEvent.click(screen.getByRole("button", { name: "Stop waiting" }));
+    await screen.findAllByText(/Stopped waiting for your wallet/);
+    expect(readPendingClaim(config, ACCOUNT)).not.toBeNull();
+    act(() => {
+      net.gate?.resolve(Promise.reject(Object.assign(new Error("No"), { code: 4001 })));
+    });
+    await waitFor(() => {
+      expect(readPendingClaim(config, ACCOUNT)).toBeNull();
+    });
+  });
+
+  it("does not leave the claim stuck when the sleeping wallet cannot answer the check", async () => {
+    const net = new Net();
+    net.present = false;
+    net.muteGenesis = true;
+    await mount(net);
+    expect(net.genesisReads).toBe(0);
+    await search();
+    fireEvent.click(claimButton());
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "Claim in progress..." })).toBeDefined();
+    });
+    fireEvent.click(await screen.findByRole("button", { name: "Stop waiting" }));
+    await screen.findAllByText(/Stopped waiting for your wallet/);
+    await waitFor(() => {
+      expect(claimButton().hasAttribute("disabled")).toBe(false);
+    });
+    expect(net.sent).toHaveLength(0);
+    expect(readPendingClaim(config, ACCOUNT)).toBeNull();
+  });
+
+  it("keeps the request id on the saved claim and the nonce before the send", async () => {
+    const net = new Net();
+    net.gate = deferred<unknown>();
+    await mount(net);
+    await search();
+    fireEvent.click(claimButton());
+    await screen.findByText("Approve in your wallet now", { selector: "dd" });
+    act(() => {
+      net.emit("request_id", "abc-5");
+    });
+    await waitFor(() => {
+      expect(readPendingClaim(config, ACCOUNT)?.update.requestId).toBe("abc-5");
+    });
+    expect(readPendingClaim(config, ACCOUNT)?.nonceBaseline).toBe("0x0");
+  });
+});
+
+describe("a request that was open when the page reloaded", () => {
+  function saveOpen(extra: Record<string, unknown> = {}) {
+    savePendingClaim(config, {
+      name: "alice.qrl",
+      account: ACCOUNT,
+      attemptId: "attempt-1",
+      primary: true,
+      update: { step: "register", status: "unconfirmed", requestId: "abc-5" },
+      ...extra,
+    });
+  }
+  async function reopen(net = new Net()) {
+    await mount(net);
+    await screen.findByText(/Check the pending transaction for alice.qrl/);
+    return net;
+  }
+
+  it("settles on a late decline and says so", async () => {
+    saveOpen();
+    const net = await reopen();
+    act(() => {
+      net.emit("late_response", {
+        id: "abc-5",
+        method: "qrl_sendTransaction",
+        error: { code: 4001, message: "User rejected" },
+      });
+    });
+    await screen.findByText("Request declined in your wallet. You can continue when ready.");
+    expect(readPendingClaim(config, ACCOUNT)).toBeNull();
+    expect(screen.queryByText(/Check the pending transaction/)).toBeNull();
+  });
+
+  it("settles on a late error with the wallet's own words", async () => {
+    saveOpen();
+    const net = await reopen();
+    act(() => {
+      net.emit("late_response", {
+        id: "abc-5",
+        method: "qrl_sendTransaction",
+        error: { code: -32000, message: "Insufficient funds for the network fee" },
+      });
+    });
+    await screen.findByText("Insufficient funds for the network fee");
+    expect(readPendingClaim(config, ACCOUNT)).toBeNull();
+  });
+
+  it("records a late hash and offers the confirmation check", async () => {
+    saveOpen();
+    const net = await reopen();
+    act(() => {
+      net.emit("late_response", { id: "abc-5", method: "qrl_sendTransaction", result: HASH });
+    });
+    await waitFor(() => {
+      expect(readPendingClaim(config, ACCOUNT)?.update.hash).toBe(HASH);
+    });
+    expect(screen.getByRole("button", { name: "Check confirmation" })).toBeDefined();
+  });
+
+  it("ignores an answer to another request", async () => {
+    saveOpen();
+    const net = await reopen();
+    act(() => {
+      net.emit("late_response", {
+        id: "other-1",
+        method: "qrl_sendTransaction",
+        error: { code: 4001, message: "No" },
+      });
+    });
+    await Promise.resolve();
+    expect(readPendingClaim(config, ACCOUNT)).not.toBeNull();
+  });
+
+  it("says the wallet sent nothing when the nonce has not moved, and offers a clean way back", async () => {
+    saveOpen({ nonceBaseline: "0x0" });
+    await reopen();
+    fireEvent.click(screen.getByRole("button", { name: "Re-check name state" }));
+    await screen.findByText("Your wallet has not sent this step. You can claim again.");
+    expect(readPendingClaim(config, ACCOUNT)).not.toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Claim again" }));
+    await screen.findByText("Ready. Press Claim name to send this step again.");
+    expect(readPendingClaim(config, ACCOUNT)).toBeNull();
+    // The primary-name choice made before the reload is kept.
+    const tick = screen.getByLabelText("Use as my primary name");
+    expect(tick instanceof HTMLInputElement && tick.checked).toBe(true);
+    await waitFor(() => {
+      expect(claimButton().hasAttribute("disabled")).toBe(false);
+    });
+  });
+
+  it("goes on from the name records when the nonce has moved", async () => {
+    saveOpen({ nonceBaseline: "0x0" });
+    const net = new Net();
+    net.confirmedNonce = 1n;
+    await reopen(net);
+    fireEvent.click(screen.getByRole("button", { name: "Re-check name state" }));
+    await waitFor(() => {
+      expect(readPendingClaim(config, ACCOUNT)).toBeNull();
+    });
+    expect(screen.queryByRole("button", { name: "Claim again" })).toBeNull();
+  });
+
+  it("explains a request that left no baseline and does not wait for ever", async () => {
+    saveOpen();
+    await reopen();
+    fireEvent.click(screen.getByRole("button", { name: "Re-check name state" }));
+    await screen.findByText(
+      "This page cannot tell whether your wallet sent the step. Check your wallet activity, then discard pending state to claim again.",
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Discard pending state" }));
+    await waitFor(() => {
+      expect(readPendingClaim(config, ACCOUNT)).toBeNull();
+    });
+    const tick = screen.getByLabelText("Use as my primary name");
+    expect(tick instanceof HTMLInputElement && tick.checked).toBe(true);
+  });
+});

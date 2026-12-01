@@ -1,3 +1,4 @@
+import { useEffect, useState } from "react";
 import { buildSite } from "./buildSite";
 import { explorerTxUrl } from "./explorer";
 import {
@@ -145,6 +146,31 @@ export function transactionInFlight(update: TransactionUpdate): boolean {
   return transactionOutcomes[update.status].inFlight;
 }
 
+/** A step waits this long in approval before the page says where to look. */
+export const APPROVAL_HELP_AFTER_MS = 20_000;
+
+function OpenWallet({ href }: { href: string }) {
+  const [long, setLong] = useState(false);
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setLong(true);
+    }, APPROVAL_HELP_AFTER_MS);
+    return () => {
+      clearTimeout(timer);
+    };
+  }, []);
+  return (
+    <>
+      <p>
+        <a className="wallet-link" href={href}>
+          Open your wallet
+        </a>
+      </p>
+      {long && <p className="muted">Open the MyQRLWallet app to confirm this step.</p>}
+    </>
+  );
+}
+
 interface ClaimProgressProps {
   name: string;
   config: NetworkConfig;
@@ -158,6 +184,10 @@ interface ClaimProgressProps {
   searchError?: string | null;
   /** Explorer transaction page up to the hash. Defaults to the build's site. */
   explorerTxBase?: string;
+  /** Address that brings the wallet app forward, set only on a phone with a relay wallet. */
+  walletLink?: string | null;
+  /** Lets the user stop waiting for the wallet. Absent when nothing waits on it. */
+  onStop?: (() => void) | undefined;
 }
 
 function nextStepMessage(
@@ -278,6 +308,9 @@ export function ClaimProgress(props: ClaimProgressProps) {
               {current?.step === step && !ready && (
                 <p className="muted">No Quanta is sent; you pay a small network fee.</p>
               )}
+              {update?.status === "approval" && props.walletLink && (
+                <OpenWallet href={props.walletLink} />
+              )}
               {update?.hash && (
                 <a
                   className="transaction-link"
@@ -293,6 +326,11 @@ export function ClaimProgress(props: ClaimProgressProps) {
           );
         })}
       </ol>
+      {props.onStop && (
+        <button className="secondary mt-4 w-full" onClick={props.onStop}>
+          Stop waiting
+        </button>
+      )}
     </div>
   );
 }

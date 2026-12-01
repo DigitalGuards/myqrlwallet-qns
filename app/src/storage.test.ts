@@ -74,3 +74,17 @@ it("moves a name that is saved again to the newest position", () => {
   rememberName(config, "first.qrl");
   expect(knownNames(config)).toEqual(["second.qrl", "third.qrl", "first.qrl"]);
 });
+
+it("keeps the nonce taken before a wallet request and drops a malformed one", () => {
+  const pending = {
+    name: "alice.qrl",
+    account: ACCOUNT,
+    update: { step: "register", status: "unconfirmed" },
+  } as const;
+  savePendingClaim(config, { ...pending, nonceBaseline: "0x5" });
+  expect(readPendingClaim(config, ACCOUNT)?.nonceBaseline).toBe("0x5");
+  const key = localStorage.key(0);
+  if (!key) throw new Error("Missing saved claim");
+  localStorage.setItem(key, JSON.stringify({ ...pending, nonceBaseline: "five" }));
+  expect(readPendingClaim(config, ACCOUNT)?.nonceBaseline).toBeUndefined();
+});

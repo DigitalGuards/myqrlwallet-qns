@@ -3,6 +3,8 @@ import type { PendingClaim } from "./storage";
 
 export type RecoveryCheck =
   | { status: "pending" | "confirmed" | "replaced" | "not found" }
+  // A request with no hash: the account's nonce has not moved since it was sent.
+  | { status: "not sent" }
   | { status: "mismatched" | "reverted" | "error"; message: string };
 
 export interface RecoveryChecks {
@@ -54,6 +56,11 @@ export function decideRecovery(
 
   if (!result) return { ...keep(saved.update, null, "check"), updates: [] };
   if (result.status === "error") return { ...keep(saved.update, result.message), updates: [] };
+  if (result.status === "not sent")
+    return {
+      ...keep(saved.update, "Your wallet has not sent this step. You can claim again."),
+      updates: [],
+    };
   if (result.status === "mismatched")
     return keep({ ...update, status: "mismatched" }, result.message);
   if (result.status === "reverted")

@@ -8,6 +8,17 @@ export class TestWallet extends MockChain implements Relay {
   disconnected = 0;
   resets = 0;
   uri = "qrlconnect://?q=fixture";
+  channelId = "channel-1";
+  present = true;
+  getChannelId(): string {
+    return this.channelId;
+  }
+  isWalletPresent(): boolean {
+    return this.present;
+  }
+  walletWakeUri(): string | null {
+    return this.channelId ? `qrlconnect://?wake=${encodeURIComponent(this.channelId)}` : null;
+  }
   listen(event: string, handler: (value?: unknown) => void): () => void {
     const handlers = this.handlers.get(event) ?? new Set();
     handlers.add(handler);
