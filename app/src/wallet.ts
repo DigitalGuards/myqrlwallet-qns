@@ -6,8 +6,16 @@ import {
   QRLConnect,
   type QRLConnectOptions,
 } from "@qrlwallet/connect";
-import { canonicalAddress, type NetworkConfig, type RpcProvider } from "@qns/sdk";
-import { errorMessage, isRecord } from "./rpc";
+import {
+  assertChainId,
+  assertGenesis,
+  assertNetwork,
+  canonicalAddress,
+  GenesisMismatchError,
+  type NetworkConfig,
+  type RpcProvider,
+} from "@qns/sdk";
+import { errorMessage, isRecord, isWalletAnswer } from "./rpc";
 import {
   createExtensionSession,
   type ExtensionSession,
@@ -44,7 +52,15 @@ function counted<T>(wallet: ApprovalWallet, method: string, send: () => Promise<
 
 type Handler = (payload?: unknown) => void;
 type WalletEvent =
-  "connect" | "accountsChanged" | "chainChanged" | "disconnect" | "statusChanged" | "late_response";
+  | "connect"
+  | "accountsChanged"
+  | "chainChanged"
+  | "disconnect"
+  | "statusChanged"
+  | "late_response"
+  // Raised by this page's relay wrapper: the id of the newest wallet transaction request, or
+  // null when a new one starts.
+  | "request_id";
 export interface WalletProvider extends RpcProvider {
   listen(event: WalletEvent, handler: Handler): () => void;
 }
@@ -55,19 +71,116 @@ export interface Relay extends WalletProvider {
   hasStoredSession(): boolean;
   getAccounts(): string[];
   isConnected(): boolean;
+  /** The relay channel of the pairing; empty before one exists. */
+  getChannelId(): string;
+  /** True while the wallet app is in the relay channel (an app in the background is not). */
+  isWalletPresent(): boolean;
+  /** The address that brings the wallet app forward, or null before a channel exists. */
+  walletWakeUri(): string | null;
 }
 
-export function createRelay(options: QRLConnectOptions): Relay {
+/** The library's wake address: query only, never a path (the app maps paths to screens). */
+export function wakeUriFor(channelId: unknown): string | null {
+  return typeof channelId === "string" && channelId.length > 0
+    ? `qrlconnect://?wake=${encodeURIComponent(channelId)}`
+    : null;
+}
+
+/** How long after a request leaves the page may bring the wallet app forward. */
+export const WAKE_DELAY_MS = 800;
+
+/**
+ * Ids of the transaction requests the connect library keeps in storage until they are answered.
+ * The library gives the page no other way to learn the id of a request it sent. The record is
+ * written as `[{ id, method, ts }]` under the session key plus ":inflight" (pinned by a test
+ * against the real library).
+ */
+export function inflightSendIds(storageKey: string | undefined): string[] {
+  if (!storageKey) return [];
+  try {
+    const value: unknown = JSON.parse(localStorage.getItem(`${storageKey}:inflight`) ?? "[]");
+    if (!Array.isArray(value)) return [];
+    const ids: string[] = [];
+    const records: unknown[] = value;
+    for (const record of records)
+      if (
+        isRecord(record) &&
+        record.method === "qrl_sendTransaction" &&
+        typeof record.id === "string" &&
+        record.id.length > 0
+      )
+        ids.push(record.id);
+    return ids;
+  } catch {
+    return [];
+  }
+}
+const ID_DISCOVERY_DELAYS_MS = [0, 50, 150, 400, 1000, 2500, 6000];
+
+export function createRelay(
+  options: QRLConnectOptions,
+  phone: PhoneHandoff = devicePhoneHandoff,
+): Relay {
   const qrl = new QRLConnect(options);
+  const requestIdListeners = new Set<Handler>();
+  const announceId = (id: string | null): void => {
+    for (const listener of [...requestIdListeners]) listener(id);
+  };
+  const wakeUri = (): string | null => wakeUriFor(qrl.getChannelId());
+  /** Finds the id the library gave the request just sent, from its stored in-flight record. */
+  function discoverId(known: Set<string>, open: () => boolean, step = 0): void {
+    const delay = ID_DISCOVERY_DELAYS_MS[step];
+    if (delay === undefined) return;
+    setTimeout(() => {
+      const fresh = inflightSendIds(options.storageKey).filter((id) => !known.has(id));
+      if (fresh.length > 0) announceId(fresh[fresh.length - 1] ?? null);
+      else if (open()) discoverId(known, open, step + 1);
+    }, delay);
+  }
   return {
-    request: (args) => counted(RELAY_APPROVAL_WALLET, args.method, () => qrl.request(args)),
+    request: (args) => {
+      const send = args.method === "qrl_sendTransaction";
+      // The library brings the wallet forward only while the wallet is away from the channel.
+      // This page does it for a wallet that is present, so one request never causes two moves.
+      const wakeHere = send && phone.isPhone() && qrl.isConnected() && qrl.isWalletPresent();
+      const known = new Set(send ? inflightSendIds(options.storageKey) : []);
+      let open = true;
+      const call = counted(RELAY_APPROVAL_WALLET, args.method, () => qrl.request(args));
+      if (send) {
+        announceId(null);
+        discoverId(known, () => open);
+        const done = () => {
+          open = false;
+        };
+        call.then(done, done);
+        if (wakeHere)
+          setTimeout(() => {
+            const uri = wakeUri();
+            if (open && uri && document.visibilityState === "visible")
+              void phone.open(uri).catch(() => false);
+          }, WAKE_DELAY_MS);
+      }
+      return call;
+    },
     getConnectionURI: () => qrl.getConnectionURI(),
     newConnection: () => qrl.newConnection(),
     disconnect: () => qrl.disconnect(),
     hasStoredSession: () => qrl.hasStoredSession(),
     getAccounts: () => qrl.getAccounts(),
     isConnected: () => qrl.isConnected(),
+    getChannelId: () => {
+      const id: unknown = qrl.getChannelId();
+      return typeof id === "string" ? id : "";
+    },
+    isWalletPresent: () => qrl.isWalletPresent(),
+    walletWakeUri: wakeUri,
     listen(event, handler) {
+      if (event === "request_id") {
+        requestIdListeners.add(handler);
+        return () => {
+          requestIdListeners.delete(handler);
+        };
+      }
       qrl.on(event, handler);
       return () => {
         qrl.off(event, handler);
@@ -112,8 +225,56 @@ export interface WalletState {
   error: string | null;
   busy: boolean;
   revision: number;
-  lateTransaction: { id: string | number; hash: string | null; rejected: boolean } | null;
+  lateTransaction: {
+    id: string | number;
+    hash: string | null;
+    rejected: boolean;
+    /** The wallet's answer was an error other than a decline. */
+    error?: string;
+  } | null;
+  /** Id of the newest transaction request sent to the wallet; null until the library has one. */
+  sendRequestId: string | null;
+  /** The pairing check waits on the wallet. */
+  checking: boolean;
+  /** When a transaction hash arrived that no saved claim was waiting for; null before. */
+  strayAnswerAt: number | null;
 }
+
+/** The user stopped waiting for a wallet request. */
+export class StoppedWaitingError extends Error {
+  /** `requested` is true when a transaction request is already out in the wallet. */
+  constructor(requested = true) {
+    super(
+      requested
+        ? "Stopped waiting for your wallet. If you approved the request there, press Re-check name state."
+        : "Stopped waiting for your wallet. You can start the claim again.",
+    );
+    this.name = "StoppedWaitingError";
+  }
+}
+
+/** The wallet did not answer a read in time (its app is probably in the background). */
+export class WalletUnansweredError extends Error {
+  constructor() {
+    super("Your wallet did not answer. Open the MyQRLWallet app, then try again.");
+    this.name = "WalletUnansweredError";
+  }
+}
+/** How long the pairing check waits for the wallet before it gives up. */
+export const GENESIS_DEADLINE_MS = 15_000;
+
+/** What a remembered genesis check is bound to. Any change makes it void. */
+interface NetworkProof {
+  channel: string;
+  chainId: number;
+  genesis: string | null;
+  account: string;
+}
+const sameProof = (left: NetworkProof, right: NetworkProof): boolean =>
+  left.channel === right.channel &&
+  left.chainId === right.chainId &&
+  left.genesis === right.genesis &&
+  left.account === right.account;
 
 const extensionProviders = new WeakMap<object, WalletProvider>();
 const revocationTimeoutMs = 10_000;
@@ -241,7 +402,12 @@ export class WalletController {
     busy: false,
     revision: 0,
     lateTransaction: null,
+    sendRequestId: null,
+    checking: false,
+    strayAnswerAt: null,
   };
+  private proof: NetworkProof | null = null;
+  private genesisCheck: Promise<void> | null = null;
   private listeners = new Set<() => void>();
   private relay: Relay | null = null;
   private relayRetirement: Promise<void> | null = null;
@@ -260,6 +426,9 @@ export class WalletController {
   private relaySubscriptions: (() => void)[] = [];
   private generation = 0;
   private expectedLateResponse: string | number | undefined;
+  // Answers to transaction requests that came before the page named their claim, by id.
+  private heldLate = new Map<string | number, Record<string, unknown>>();
+  private genesisRead: Promise<void> | null = null;
   private authorizing: Promise<void> | null = null;
   private mode: "extension" | "relay" | null = null;
   private readonly storageKey: string;
@@ -274,6 +443,30 @@ export class WalletController {
   getSnapshot = (): WalletState => this.state;
   expectLateResponse(id: string | number | undefined): void {
     this.expectedLateResponse = id;
+    // An answer can arrive before the page has restored the claim it belongs to.
+    if (id === undefined) return;
+    const held = this.heldLate.get(id);
+    if (held) {
+      this.heldLate.delete(id);
+      this.applyLate(id, held);
+    }
+  }
+  /** Whether the library still lists this transaction request as unanswered. */
+  requestStillOpen(id: string | number | undefined): boolean {
+    return id !== undefined && inflightSendIds(`${this.storageKey}:session`).includes(String(id));
+  }
+  private applyLate(id: string | number, value: Record<string, unknown>): void {
+    if (typeof value.result === "string" && /^0x[0-9a-fA-F]{64}$/.test(value.result)) {
+      this.update({ lateTransaction: { id, hash: value.result, rejected: false } });
+    } else if (isRecord(value.error) && value.error.code === 4001) {
+      this.update({ lateTransaction: { id, hash: null, rejected: true } });
+    } else if (isRecord(value.error) && isWalletAnswer(value.error)) {
+      const message =
+        typeof value.error.message === "string" && value.error.message
+          ? value.error.message
+          : "The wallet could not send this transaction.";
+      this.update({ lateTransaction: { id, hash: null, rejected: false, error: message } });
+    }
   }
   clearLateTransaction(): void {
     this.update({ lateTransaction: null });
@@ -315,8 +508,10 @@ export class WalletController {
     approvals.reset();
     this.generation++;
     this.expectedLateResponse = undefined;
+    this.heldLate.clear();
     this.mode = null;
     this.authorizing = null;
+    this.dropProof();
     this.extension?.cancelActivation?.();
     this.extension?.session.dispose();
     this.extension = null;
@@ -329,6 +524,9 @@ export class WalletController {
       busy: false,
       status: "Disconnected",
       lateTransaction: null,
+      sendRequestId: null,
+      checking: false,
+      strayAnswerAt: null,
       revision: this.state.revision + 1,
     });
   }
@@ -366,13 +564,16 @@ export class WalletController {
   }
   private getRelay(): Relay {
     if (this.relay) return this.relay;
-    const relay = this.relayFactory({
-      dappMetadata: { name: "QNS", url: location.origin, redirectUrl: location.href },
-      chainId: `0x${this.config.chainId.toString(16)}`,
-      storageKey: `${this.storageKey}:session`,
-      autoReconnect: true,
-      announceProvider: false,
-    });
+    const relay = this.relayFactory(
+      {
+        dappMetadata: { name: "QNS", url: location.origin, redirectUrl: location.href },
+        chainId: `0x${this.config.chainId.toString(16)}`,
+        storageKey: `${this.storageKey}:session`,
+        autoReconnect: true,
+        announceProvider: false,
+      },
+      this.phone,
+    );
     this.relay = relay;
     this.relaySubscriptions = [
       relay.listen("late_response", (value) => {
@@ -386,28 +587,43 @@ export class WalletController {
         const id = value.id;
         // Connect exposes late IDs without an outgoing-ID hook. Unbound responses
         // require explicit transaction lookup or name-state recovery.
-        if (id !== this.expectedLateResponse) return;
-        if (typeof value.result === "string" && /^0x[0-9a-fA-F]{64}$/.test(value.result)) {
-          this.update({ lateTransaction: { id, hash: value.result, rejected: false } });
-        } else if (isRecord(value.error) && value.error.code === 4001) {
-          this.update({ lateTransaction: { id, hash: null, rejected: true } });
+        if (id !== this.expectedLateResponse) {
+          // Kept until the page names the claim this answer belongs to.
+          this.heldLate.set(id, value);
+          if (typeof value.result === "string" && /^0x[0-9a-fA-F]{64}$/.test(value.result))
+            this.update({ strayAnswerAt: Date.now() });
+          // A page holds a few answers at most.
+          const oldest = this.heldLate.keys().next();
+          if (this.heldLate.size > 8 && !oldest.done) this.heldLate.delete(oldest.value);
+          return;
         }
+        this.applyLate(id, value);
+      }),
+      relay.listen("request_id", (id) => {
+        if (this.mode === "relay")
+          this.update({ sendRequestId: typeof id === "string" && id ? id : null });
       }),
       relay.listen("connect", () => {
         if (this.mode === "relay" && !this.state.busy) this.authorizeRelay();
+        this.checkPairing();
       }),
       relay.listen("accountsChanged", (accounts) => {
         if (this.mode === "relay" && !this.state.busy)
           this.accountsChanged(accounts, relay, "relay");
+        this.checkPairing();
       }),
       relay.listen("chainChanged", () => {
-        if (this.mode === "relay") this.update({ revision: this.state.revision + 1 });
+        if (this.mode === "relay") {
+          this.dropProof();
+          this.update({ revision: this.state.revision + 1 });
+        }
       }),
       relay.listen("statusChanged", (status) => {
         if (this.mode !== "relay" || typeof status !== "string") return;
         this.update({
           status: relayStatusText(status, this.state.account !== null, this.state.uri !== null),
         });
+        if (status === "connected") this.checkPairing();
       }),
       relay.listen("disconnect", () => {
         if (this.mode !== "relay" || this.state.busy) return;
@@ -428,7 +644,11 @@ export class WalletController {
   ): void {
     try {
       const account = requireAccount(accounts);
-      if (account !== this.state.account) this.expectedLateResponse = undefined;
+      if (account !== this.state.account) {
+        this.expectedLateResponse = undefined;
+        // The first account of a pairing has no earlier result to drop.
+        if (this.state.account !== null) this.dropProof();
+      }
       this.update({
         lateTransaction: null,
         account,
@@ -476,6 +696,7 @@ export class WalletController {
           status: "Connected",
           revision: this.state.revision + (account === this.state.account ? 0 : 1),
         });
+        this.checkPairing();
       } catch (error) {
         if (generation !== this.generation || this.mode !== "relay") return;
         // Nothing waits for an approval any more, whatever the disconnect below achieves.
@@ -487,6 +708,221 @@ export class WalletController {
     void work.finally(() => {
       if (this.authorizing === work) this.authorizing = null;
     });
+  }
+  /** What a remembered genesis check must match right now, or null without a relay pairing. */
+  private binding(): NetworkProof | null {
+    const relay = this.relay;
+    const { account } = this.state;
+    if (this.mode !== "relay" || !relay || !account) return null;
+    return {
+      channel: relay.getChannelId(),
+      chainId: this.config.chainId,
+      genesis: this.config.genesisHash ?? null,
+      account,
+    };
+  }
+  private proofKey(): string {
+    return `${this.storageKey}:network`;
+  }
+  private loadProof(): NetworkProof | null {
+    try {
+      const value: unknown = JSON.parse(localStorage.getItem(this.proofKey()) ?? "null");
+      if (
+        isRecord(value) &&
+        typeof value.channel === "string" &&
+        typeof value.chainId === "number" &&
+        (value.genesis === null || typeof value.genesis === "string") &&
+        typeof value.account === "string"
+      )
+        return {
+          channel: value.channel,
+          chainId: value.chainId,
+          genesis: value.genesis,
+          account: value.account,
+        };
+    } catch {
+      /* A page without storage checks once per page load. */
+    }
+    return null;
+  }
+  private hasProof(): boolean {
+    const binding = this.binding();
+    if (!binding || binding.channel === "") return false;
+    const saved = this.proof ?? this.loadProof();
+    return saved !== null && sameProof(saved, binding);
+  }
+  private storeProof(binding: NetworkProof): void {
+    this.proof = binding;
+    try {
+      localStorage.setItem(this.proofKey(), JSON.stringify(binding));
+    } catch {
+      /* Kept in memory for this page. */
+    }
+  }
+  /** Forgets the remembered check: a disconnect, a new pairing, another account or chain. */
+  private dropProof(): void {
+    this.proof = null;
+    this.genesisRead = null;
+    if (this.genesisCheck) {
+      this.genesisCheck = null;
+      this.update({ checking: false });
+    }
+    try {
+      localStorage.removeItem(this.proofKey());
+    } catch {
+      /* Nothing was kept. */
+    }
+  }
+  /** Runs the one genesis read of this pairing when the wallet is awake and no result exists. */
+  private checkPairing(): void {
+    const relay = this.relay;
+    if (
+      !this.config.genesisHash ||
+      !relay ||
+      this.mode !== "relay" ||
+      !relay.isConnected() ||
+      !relay.isWalletPresent() ||
+      // Without an approved account and a channel there is nothing to bind a result to.
+      this.binding() === null ||
+      relay.getChannelId() === "" ||
+      this.hasProof()
+    )
+      return;
+    this.verifyWalletGenesis(relay).catch(() => undefined);
+  }
+  /**
+   * The wallet's block 0 must be the configured genesis. Asks the wallet once per pairing and
+   * remembers the result (also across a reload). A relay wallet that does not answer within
+   * the deadline raises WalletUnansweredError, so the page never waits on a sleeping app. An
+   * extension wallet is read every time, as before.
+   */
+  async verifyWalletGenesis(wallet: RpcProvider, signal?: AbortSignal): Promise<void> {
+    const config = this.config;
+    if (!config.genesisHash) return;
+    if (wallet !== this.relay || this.mode !== "relay") return assertGenesis(wallet, config);
+    if (this.hasProof()) return;
+    const binding = this.binding();
+    if (!binding) return assertGenesis(wallet, config);
+    if (!this.genesisCheck) {
+      // A read that is still in flight serves every later check, so a wallet that stays silent
+      // is asked once.
+      let read = this.genesisRead;
+      if (!read) {
+        const started: Promise<void> = assertGenesis(wallet, config).then(() => {
+          const now = this.binding();
+          if (now && sameProof(now, binding)) this.storeProof(binding);
+        });
+        const done = () => {
+          if (this.genesisRead === started) this.genesisRead = null;
+        };
+        started.then(done, () => {
+          done();
+        });
+        this.genesisRead = started;
+        read = started;
+      }
+      const check = Promise.race([
+        read,
+        new Promise<never>((_, reject) => {
+          const timer = setTimeout(() => {
+            reject(new WalletUnansweredError());
+          }, GENESIS_DEADLINE_MS);
+          void read.then(
+            () => {
+              clearTimeout(timer);
+            },
+            () => {
+              clearTimeout(timer);
+            },
+          );
+        }),
+      ]);
+      const settle = () => {
+        if (this.genesisCheck === check) {
+          this.genesisCheck = null;
+          this.update({ checking: false });
+        }
+      };
+      check.then(settle, settle);
+      this.genesisCheck = check;
+      this.update({ checking: true });
+    }
+    const shared = this.genesisCheck;
+    if (!signal) return shared;
+    signal.throwIfAborted();
+    await new Promise<void>((resolve, reject) => {
+      const onAbort = () => {
+        reject(signal.reason instanceof Error ? signal.reason : new Error("Stopped waiting"));
+      };
+      signal.addEventListener("abort", onAbort, { once: true });
+      shared.then(
+        () => {
+          signal.removeEventListener("abort", onAbort);
+          resolve();
+        },
+        (error: unknown) => {
+          signal.removeEventListener("abort", onAbort);
+          reject(error instanceof Error ? error : new Error("The check failed"));
+        },
+      );
+    });
+  }
+  /**
+   * The page's own check of the wallet's network. Extension wallets are read as before. A relay
+   * wallet's chain id is read from the library's own state, so this settles at once. Its
+   * genesis is read at most once per pairing, in the background and only while the wallet is
+   * awake: a mismatch is reported to `onMismatch`, an unanswered read is left to the claim,
+   * which checks before it requests any approval.
+   */
+  async checkWalletNetwork(
+    provider: RpcProvider,
+    onMismatch: (error: Error) => void = () => undefined,
+  ): Promise<void> {
+    const relay = this.relay;
+    if (!relay || provider !== relay || this.mode !== "relay")
+      return assertNetwork(provider, this.config);
+    await assertChainId(provider, this.config);
+    if (!this.config.genesisHash || this.hasProof() || !relay.isWalletPresent()) return;
+    this.verifyWalletGenesis(provider).catch((error: unknown) => {
+      if (error instanceof GenesisMismatchError) onMismatch(error);
+    });
+  }
+  /**
+   * Brings the wallet app forward for a read that has no remembered result, in the tap that
+   * started the claim. Later requests wake the app through the request itself.
+   */
+  wakeForCheck(tapped: number): void {
+    try {
+      const relay = this.relay;
+      if (!relay || this.mode !== "relay" || !this.config.genesisHash || this.hasProof()) return;
+      const uri = relay.walletWakeUri();
+      if (!uri || document.visibilityState !== "visible") return;
+      if (Date.now() - tapped > TAP_WINDOW_MS || !this.phone.isPhone()) return;
+      void this.phone.open(uri).catch(() => false);
+    } catch {
+      // The link in the claim card is the way in.
+    }
+  }
+  /** Reloads the page. The wallet connection starts with an empty request queue. */
+  reloadPage(): void {
+    location.reload();
+  }
+  /** True when this page runs on a phone. */
+  onPhone(): boolean {
+    try {
+      return this.phone.isPhone();
+    } catch {
+      return false;
+    }
+  }
+  /** Address of the wallet app for a request that waits on this phone, else null. */
+  approvalLink(): string | null {
+    if (this.mode !== "relay" || this.state.transport !== "relay" || !this.relay) return null;
+    try {
+      return this.phone.isPhone() ? this.relay.walletWakeUri() : null;
+    } catch {
+      return null;
+    }
   }
   private extensionChanged(state: ExtensionSessionState, choice: WalletChoice): void {
     const active = state.intent || state.status === "disconnecting";

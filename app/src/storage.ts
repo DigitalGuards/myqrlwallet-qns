@@ -41,6 +41,8 @@ export interface PendingClaim {
   readonly primary?: boolean;
   readonly attemptId?: string;
   readonly trackedHash?: string;
+  /** The account's nonce on the page's own node just before the wallet request was sent. */
+  readonly nonceBaseline?: string;
 }
 
 function pendingKey(config: NetworkConfig, account: string): string {
@@ -107,6 +109,10 @@ export function readPendingClaim(
       account: canonicalAddress(value.account),
       primary: value.primary === true || step === "primary",
       ...(typeof value.attemptId === "string" ? { attemptId: value.attemptId } : {}),
+      ...(typeof value.nonceBaseline === "string" &&
+      /^0x(?:0|[1-9a-fA-F][0-9a-fA-F]*)$/.test(value.nonceBaseline)
+        ? { nonceBaseline: value.nonceBaseline }
+        : {}),
       ...(typeof value.trackedHash === "string" && /^0x[0-9a-fA-F]{64}$/.test(value.trackedHash)
         ? { trackedHash: value.trackedHash }
         : {}),

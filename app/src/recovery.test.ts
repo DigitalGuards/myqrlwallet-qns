@@ -297,3 +297,20 @@ it("preserves saved recovery on a check error and clears stale messages once a c
   expect(failedRead.pending?.update).toEqual(claim().update);
   expect(failedRead.message).toBe(unavailable.message);
 });
+
+it("keeps a request without a hash and says the wallet sent nothing when the nonce has not moved", () => {
+  const saved: PendingClaim = {
+    name: "alice.qrl",
+    account: ACCOUNT,
+    update: { step: "register", status: "unconfirmed" },
+    nonceBaseline: "0x0",
+  };
+  const decision = decideRecovery(saved, { original: { status: "not sent" }, tracked: new Map() });
+  expect(decision).toMatchObject({
+    next: "keep",
+    pending: saved,
+    updates: [],
+    message: "Your wallet has not sent this step. You can claim again.",
+    showFinished: false,
+  });
+});

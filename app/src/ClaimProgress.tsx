@@ -1,3 +1,4 @@
+import { useEffect, useState } from "react";
 import { buildSite } from "./buildSite";
 import { explorerTxUrl } from "./explorer";
 import {
@@ -145,6 +146,39 @@ export function transactionInFlight(update: TransactionUpdate): boolean {
   return transactionOutcomes[update.status].inFlight;
 }
 
+/** A step waits this long in approval before the page says where to look. */
+export const APPROVAL_HELP_AFTER_MS = 20_000;
+
+function OpenWallet({ href }: { href: string | null }) {
+  const [long, setLong] = useState(false);
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setLong(true);
+    }, APPROVAL_HELP_AFTER_MS);
+    return () => {
+      clearTimeout(timer);
+    };
+  }, []);
+  return (
+    <>
+      {href !== null && (
+        <p>
+          <a className="wallet-link" href={href}>
+            Open your wallet
+          </a>
+        </p>
+      )}
+      {long && (
+        <p className="muted">
+          {href === null
+            ? "Open the MyQRLWallet app on your phone to confirm this step."
+            : "Open the MyQRLWallet app to confirm this step."}
+        </p>
+      )}
+    </>
+  );
+}
+
 interface ClaimProgressProps {
   name: string;
   config: NetworkConfig;
@@ -158,6 +192,14 @@ interface ClaimProgressProps {
   searchError?: string | null;
   /** Explorer transaction page up to the hash. Defaults to the build's site. */
   explorerTxBase?: string;
+  /** Address that brings the wallet app forward, set only on a phone with a relay wallet. */
+  walletLink?: string | null;
+  /** The same address while the page waits on the wallet before any approval is requested. */
+  checkLink?: string | null;
+  /** A relay wallet waits for approval on another device than this page. */
+  computerRelay?: boolean;
+  /** Lets the user stop waiting for the wallet. Absent when nothing waits on it. */
+  onStop?: (() => void) | undefined;
 }
 
 function nextStepMessage(
@@ -278,6 +320,12 @@ export function ClaimProgress(props: ClaimProgressProps) {
               {current?.step === step && !ready && (
                 <p className="muted">No Quanta is sent; you pay a small network fee.</p>
               )}
+              {update?.status === "approval" && props.walletLink && (
+                <OpenWallet href={props.walletLink} />
+              )}
+              {update?.status === "approval" && !props.walletLink && props.computerRelay && (
+                <OpenWallet href={null} />
+              )}
               {update?.hash && (
                 <a
                   className="transaction-link"
@@ -293,6 +341,14 @@ export function ClaimProgress(props: ClaimProgressProps) {
           );
         })}
       </ol>
+      {props.checkLink && !progress.some(({ update }) => update?.status === "approval") && (
+        <OpenWallet href={props.checkLink} />
+      )}
+      {props.onStop && (
+        <button className="secondary mt-4 w-full" onClick={props.onStop}>
+          Stop waiting
+        </button>
+      )}
     </div>
   );
 }

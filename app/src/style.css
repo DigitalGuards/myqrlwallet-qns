@@ -381,6 +381,12 @@ dd.font-mono {
   display: inline-block;
   margin-top: 10px;
 }
+.wallet-link {
+  display: inline-block;
+  min-height: 44px;
+  padding: 10px 0;
+  font-weight: 600;
+}
 .claim-progress .detail-row {
   padding: 8px 0;
 }

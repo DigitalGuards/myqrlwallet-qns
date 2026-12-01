@@ -11,7 +11,15 @@ export {
 } from "./resolver.js";
 export type { RpcProvider, QnsConfig } from "./resolver.js";
 export { canonicalAddress } from "./abi.js";
-export { parseNetworkConfig, assertNetwork, isDeployed, requireContract } from "./config.js";
+export {
+  parseNetworkConfig,
+  assertNetwork,
+  assertChainId,
+  assertGenesis,
+  GenesisMismatchError,
+  isDeployed,
+  requireContract,
+} from "./config.js";
 export type { NetworkConfig, ContractName } from "./config.js";
 export {
   registrationName,

@@ -4,6 +4,22 @@ export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+/**
+ * True for an error that is the wallet's own answer. The connect library parses every wallet
+ * error with a numeric JSON-RPC code. The errors the library or the relay raise (timeout, lost
+ * connection, ended session, lost answer, refused join) carry no code or a text code.
+ */
+export function isWalletAnswer(error: unknown): boolean {
+  return isRecord(error) && typeof error.code === "number" && Number.isSafeInteger(error.code);
+}
+
+/** The wallet's own words for its refusal; a decline keeps the page's standard sentence. */
+export function walletMessage(error: unknown): string {
+  if (isRecord(error) && error.code !== 4001 && typeof error.message === "string" && error.message)
+    return error.message;
+  return errorMessage(error);
+}
+
 export function errorMessage(error: unknown): string {
   if (isRecord(error) && error.code === 4001)
     return "Request declined in your wallet. You can continue when ready.";
