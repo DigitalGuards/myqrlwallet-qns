@@ -148,3 +148,27 @@ export function savePendingClaim(
     /* The visible transaction link remains available for this session. */
   }
 }
+
+/** Where the ownership scan of this network and deployment is kept for the life of the tab. */
+function scanKey(config: NetworkConfig): string {
+  return `${key(config, "scan")}:${config.deploymentBlock ?? "unknown"}`;
+}
+
+/** The scan kept by an earlier page load of this tab, or null. */
+export function readScan(config: NetworkConfig): string | null {
+  try {
+    return sessionStorage.getItem(scanKey(config));
+  } catch {
+    return null;
+  }
+}
+
+/** Keeps the scan (null removes it). A full or disabled storage only costs a later scan. */
+export function saveScan(config: NetworkConfig, saved: string | null): void {
+  try {
+    if (saved === null) sessionStorage.removeItem(scanKey(config));
+    else sessionStorage.setItem(scanKey(config), saved);
+  } catch {
+    /* The next page load scans again. */
+  }
+}

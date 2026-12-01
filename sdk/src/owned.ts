@@ -102,11 +102,74 @@ interface CachedScan {
  * and after clear().
  */
 export class OwnedLogCache {
+  private held: CachedScan | null = null;
+  /**
+   * Called after the held scan changes, with the text that restore() takes (null when the
+   * cache is empty). A page keeps it in storage so a reload does not scan every block again.
+   */
+  onChange: ((saved: string | null) => void) | undefined;
   /** @internal */
-  state: CachedScan | null = null;
+  get state(): CachedScan | null {
+    return this.held;
+  }
+  set state(value: CachedScan | null) {
+    this.held = value;
+    this.onChange?.(this.serialize());
+  }
   /** Drops every held log, so the next call reads all blocks. */
   clear(): void {
     this.state = null;
+  }
+  /** The held scan as text, or null when nothing is held. */
+  serialize(): string | null {
+    const held = this.held;
+    if (!held) return null;
+    return JSON.stringify({
+      key: held.key,
+      fullAt: held.fullAt,
+      scanned: held.scanned.toString(),
+      logs: held.logs,
+    });
+  }
+  /**
+   * Takes text from serialize(). Anything that is not a well-formed scan is dropped, so a
+   * damaged copy costs one full scan. The key check in listOwnedNames still decides whether a
+   * restored scan fits the setup. Returns whether a scan was taken.
+   */
+  restore(text: string | null): boolean {
+    if (text === null) return false;
+    try {
+      const value: unknown = JSON.parse(text);
+      if (
+        !isRecord(value) ||
+        typeof value.key !== "string" ||
+        typeof value.fullAt !== "number" ||
+        !Number.isFinite(value.fullAt) ||
+        typeof value.scanned !== "string" ||
+        !/^\d+$/.test(value.scanned) ||
+        !Array.isArray(value.logs) ||
+        value.logs.length !== 3
+      )
+        return false;
+      const lists: unknown[][] = [];
+      const saved: unknown[] = value.logs;
+      for (const list of saved) {
+        if (!Array.isArray(list)) return false;
+        const items: unknown[] = list;
+        // Every item needs a readable block number, as a fresh answer would.
+        if (items.some((item) => logBlock(item) === null)) return false;
+        lists.push(items);
+      }
+      this.held = {
+        key: value.key,
+        fullAt: value.fullAt,
+        scanned: BigInt(value.scanned),
+        logs: lists,
+      };
+      return true;
+    } catch {
+      return false;
+    }
   }
 }
 

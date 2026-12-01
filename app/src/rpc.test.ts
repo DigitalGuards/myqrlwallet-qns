@@ -215,3 +215,125 @@ describe("HTTP 429 handling", () => {
     expect(fetch).toHaveBeenCalledTimes(1);
   });
 });
+
+function bodyOf(init: unknown): { id: number; method: string; params: string[] } {
+  const body: unknown =
+    isRecord(init) && typeof init.body === "string" ? JSON.parse(init.body) : null;
+  if (!isRecord(body) || typeof body.id !== "number" || typeof body.method !== "string")
+    throw new Error("Unreadable request body");
+  return {
+    id: body.id,
+    method: body.method,
+    params: Array.isArray(body.params) ? body.params.map(String) : [],
+  };
+}
+
+describe("the page's own request budget", () => {
+  const ok = (id: number, result: unknown) =>
+    new Response(JSON.stringify({ jsonrpc: "2.0", id, result }));
+
+  it("keeps at most two requests in flight and answers every request", async () => {
+    let open = 0;
+    let most = 0;
+    const releases: (() => void)[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((_url: string, init: unknown) => {
+        const { id } = bodyOf(init);
+        open++;
+        most = Math.max(most, open);
+        return new Promise<Response>((resolve) => {
+          releases.push(() => {
+            open--;
+            resolve(ok(id, `0x${id}`));
+          });
+        });
+      }),
+    );
+    const provider = httpProvider("https://example.test");
+    const answers = [1, 2, 3, 4, 5, 6].map((n) =>
+      provider.request({ method: "qrl_getTransactionReceipt", params: [`0x${n}`] }),
+    );
+    for (let round = 0; round < 6; round++) {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      releases.shift()?.();
+    }
+    await expect(Promise.all(answers)).resolves.toHaveLength(6);
+    expect(most).toBe(2);
+  });
+
+  it("keeps its place in the queue while a refused request waits for Retry-After", async () => {
+    vi.useFakeTimers();
+    try {
+      const started: string[] = [];
+      const refused = new Set<string>();
+      vi.stubGlobal(
+        "fetch",
+        vi.fn((_url: string, init: unknown) => {
+          const { id, params } = bodyOf(init);
+          started.push(`${params[0]}`);
+          if ((params[0] === "a" || params[0] === "b") && !refused.has(params[0])) {
+            refused.add(params[0]);
+            return Promise.resolve(
+              new Response("", { status: 429, headers: { "Retry-After": "5" } }),
+            );
+          }
+          return Promise.resolve(ok(id, "0x1"));
+        }),
+      );
+      const provider = httpProvider("https://example.test");
+      const all = ["a", "b", "c"].map((n) =>
+        provider.request({ method: "qrl_getTransactionReceipt", params: [n] }),
+      );
+      await vi.advanceTimersByTimeAsync(10);
+      // a and b are refused and wait with their places; c waits for a place.
+      expect(started).toEqual(["a", "b"]);
+      await vi.advanceTimersByTimeAsync(4_900);
+      expect(started).toEqual(["a", "b"]);
+      await vi.advanceTimersByTimeAsync(100);
+      await expect(Promise.all(all)).resolves.toHaveLength(3);
+      expect([...started].sort()).toEqual(["a", "a", "b", "b", "c"]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("asks once for the chain id, block 0 and a read at a fixed block", async () => {
+    const fetch = vi.fn((_url: string, init: unknown) => {
+      const { id } = bodyOf(init);
+      return Promise.resolve(ok(id, "0x1"));
+    });
+    vi.stubGlobal("fetch", fetch);
+    const provider = httpProvider("https://example.test");
+    await Promise.all([
+      provider.request({ method: "qrl_chainId" }),
+      provider.request({ method: "qrl_chainId" }),
+    ]);
+    await provider.request({ method: "qrl_getBlockByNumber", params: ["0x0", false] });
+    await provider.request({ method: "qrl_getBlockByNumber", params: ["0x0", false] });
+    await provider.request({ method: "qrl_call", params: [{ to: "Q1", data: "0x" }, "0x10"] });
+    await provider.request({ method: "qrl_call", params: [{ to: "Q1", data: "0x" }, "0x10"] });
+    expect(fetch).toHaveBeenCalledTimes(3);
+    // Reads at the head, at another block, and everything else are asked every time.
+    await provider.request({ method: "qrl_call", params: [{ to: "Q1", data: "0x" }, "latest"] });
+    await provider.request({ method: "qrl_call", params: [{ to: "Q1", data: "0x" }, "latest"] });
+    await provider.request({ method: "qrl_call", params: [{ to: "Q1", data: "0x" }, "0x11"] });
+    await provider.request({ method: "qrl_blockNumber" });
+    await provider.request({ method: "qrl_blockNumber" });
+    expect(fetch).toHaveBeenCalledTimes(8);
+  });
+
+  it("does not keep a failed answer", async () => {
+    const fetch = vi
+      .fn()
+      .mockResolvedValueOnce(new Response("down", { status: 503 }))
+      .mockImplementation((_url: string, init: unknown) => {
+        const { id } = bodyOf(init);
+        return Promise.resolve(ok(id, "0x1"));
+      });
+    vi.stubGlobal("fetch", fetch);
+    const provider = httpProvider("https://example.test");
+    await expect(provider.request({ method: "qrl_chainId" })).rejects.toThrow();
+    await expect(provider.request({ method: "qrl_chainId" })).resolves.toBe("0x1");
+  });
+});

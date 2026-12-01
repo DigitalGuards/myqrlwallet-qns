@@ -383,3 +383,60 @@ describe("incremental owned-name scan", () => {
     expect(found.map((item) => item.node)).toEqual([node]);
   });
 });
+
+describe("a scan kept across a reload", () => {
+  it("reads only the tail after the scan is restored from its saved text", async () => {
+    const chain = new RangedChain();
+    chain.add("alice", ACCOUNT, 500n);
+    const saved: (string | null)[] = [];
+    const first = new OwnedLogCache();
+    first.onChange = (text) => saved.push(text);
+    const before = await list(chain, first);
+    expect(chain.getLogsCalls.length).toBeGreaterThan(100);
+    const text = saved.at(-1);
+    expect(typeof text).toBe("string");
+    // A new page load with the same saved text.
+    const reloaded = new OwnedLogCache();
+    expect(reloaded.restore(text ?? null)).toBe(true);
+    chain.getLogsCalls = [];
+    chain.head += 2n;
+    const after = await list(chain, reloaded);
+    expect(chain.getLogsCalls.length).toBe(3);
+    expect(after).toEqual(before);
+  });
+
+  it("drops a saved scan that is damaged or for another setup", async () => {
+    const chain = new RangedChain();
+    chain.add("alice", ACCOUNT, 500n);
+    const first = new OwnedLogCache();
+    await list(chain, first);
+    const text = first.serialize();
+    for (const damaged of [
+      null,
+      "{",
+      "[]",
+      JSON.stringify({ key: 1 }),
+      text?.replace('"scanned":"', '"scanned":"x') ?? "",
+      JSON.stringify({ ...JSON.parse(text ?? "{}"), logs: [[{ blockNumber: "bad" }], [], []] }),
+    ]) {
+      expect(new OwnedLogCache().restore(damaged)).toBe(false);
+    }
+    // A scan of another network is taken but never used: the key decides.
+    const other = new OwnedLogCache();
+    other.restore(JSON.stringify({ ...JSON.parse(text ?? "{}"), key: "other" }));
+    chain.getLogsCalls = [];
+    await list(chain, other);
+    expect(chain.getLogsCalls.length).toBeGreaterThan(100);
+  });
+
+  it("tells its owner when the scan changes and when it is cleared", async () => {
+    const chain = new RangedChain();
+    const cache = new OwnedLogCache();
+    const seen: (string | null)[] = [];
+    cache.onChange = (text) => seen.push(text);
+    await list(chain, cache);
+    cache.clear();
+    expect(seen.at(-1)).toBeNull();
+    expect(seen.length).toBeGreaterThan(1);
+  });
+});

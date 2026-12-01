@@ -38,7 +38,9 @@ import { decideRecovery, type RecoveryCheck, type RecoveryRecords } from "./reco
 import {
   knownNames,
   readPendingClaim,
+  readScan,
   rememberName,
+  saveScan,
   savePendingClaim,
   type PendingClaim,
 } from "./storage";
@@ -61,6 +63,8 @@ import {
 
 /** How often a recorded, unconfirmed transaction is checked again by itself. */
 export const RECHECK_INTERVAL_MS = 15_000;
+/** How often a claim looks for the receipt of a sent transaction. */
+export const RECEIPT_POLL_MS = 6_000;
 const PairingModal = lazy(async () => ({ default: (await import("./PairingModal")).PairingModal }));
 
 interface ClaimScope {
@@ -398,6 +402,7 @@ export function App({
   // minutes, while the user stays on that name.
   const latestRecover = useRef(recoverPending);
   latestRecover.current = recoverPending;
+  const probing = useRef(false);
   const watchedHash = pending?.update.hash;
   const watchedStatus = pending?.update.status;
   useEffect(() => {
@@ -412,12 +417,26 @@ export function App({
       if (!watched || claimLock.current || pendingCheck.current) return;
       const { node } = getSelection();
       if (node !== null && node !== claimScope(watched).node) return;
-      void latestRecover.current(false, true);
+      // One cheap look at the transaction. The name and its records are read only when it
+      // has left the pending state, so a long wait costs two requests a round.
+      if (probing.current) return;
+      probing.current = true;
+      void checkRegistrationTransaction(watched.name, watched.account, watched.update, {
+        config,
+        provider,
+      })
+        .then(
+          (outcome) => (outcome === "pending" ? undefined : latestRecover.current(false, true)),
+          () => latestRecover.current(false, true),
+        )
+        .finally(() => {
+          probing.current = false;
+        });
     }, RECHECK_INTERVAL_MS);
     return () => {
       clearInterval(timer);
     };
-  }, [watchedHash, watchedStatus]);
+  }, [watchedHash, watchedStatus, config, provider]);
   // A claim that has no hash and a saved nonce is re-checked once by itself, after a reload and
   // after a wallet error, so the user lands on the way forward without a tap.
   const autoRecheck = useRef<string | null>(null);
@@ -539,7 +558,15 @@ export function App({
   }, [wallet.provider, wallet.account, wallet.revision, config, provider, controller]);
   // One in-memory log cache per config and provider: the first listing reads every block and
   // later refreshes read only the newest ones.
-  const logCache = useMemo(() => new OwnedLogCache(), [config, provider]);
+  const logCache = useMemo(() => {
+    const cache = new OwnedLogCache();
+    // A reload of this tab starts from the scan the page already made.
+    cache.restore(readScan(config));
+    cache.onChange = (saved) => {
+      saveScan(config, saved);
+    };
+    return cache;
+  }, [config, provider]);
   useEffect(() => {
     const abort = new AbortController();
     setNames([]);
@@ -777,6 +804,8 @@ export function App({
         primary: makePrimary,
         plan,
         signal: abort.signal,
+        // Blocks come about a minute apart; a look every six seconds finds one soon enough.
+        pollIntervalMs: RECEIPT_POLL_MS,
         // A relay wallet is asked for block 0 once per pairing; the chain id is read every time.
         ...(wallet.transport === "relay"
           ? {

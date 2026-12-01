@@ -479,6 +479,9 @@ export class IncompleteRegistrationError extends Error {
   }
 }
 
+/** Receipt polls per sender nonce check while a transaction waits. */
+const NONCE_POLL_EVERY = 3;
+
 export async function waitForReceipt(
   hash: string,
   options: Pick<
@@ -510,6 +513,7 @@ export async function waitForReceipt(
     if (status === 0n) throw new RevertedTransactionError();
     if (status !== 1n) throw new Error("Invalid transaction status");
   };
+  let polls = 0;
   do {
     options.signal?.throwIfAborted();
     const receipt = await options.provider.request({
@@ -527,7 +531,9 @@ export async function waitForReceipt(
         expected = { ...expected, nonce };
       }
     }
-    if (expected?.nonce !== undefined) {
+    // The nonce check only tells a replaced transaction from a pending one, so every third
+    // poll is enough. The first poll always runs it.
+    if (expected?.nonce !== undefined && polls++ % NONCE_POLL_EVERY === 0) {
       const chain = quantity(await options.provider.request({ method: "qrl_chainId" }));
       if (chain !== quantity(expected.chainId))
         throw new Error("Network changed while waiting for confirmation");

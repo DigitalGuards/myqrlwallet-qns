@@ -61,50 +61,125 @@ function rateLimitWait(response: Response, retry: number): number {
   return Math.min(Math.max(wait, RATE_LIMIT_BASE_WAIT_MS), RATE_LIMIT_MAX_WAIT_MS);
 }
 
+/**
+ * Most requests the page keeps in flight at once. The RPC proxy refuses a client with more
+ * calls open than its limit, and a wallet behind the same connection shares that room.
+ */
+export const RPC_MAX_IN_FLIGHT = 2;
+/** How long the page keeps the answers that never change for a network. */
+export const RPC_IMMUTABLE_TTL_MS = 10 * 60_000;
+
+/** How long a read at a fixed block is kept, and how many such reads. */
+export const RPC_BLOCK_READ_TTL_MS = 2 * 60_000;
+const RPC_BLOCK_READ_LIMIT = 400;
+
+/**
+ * Reads whose answer cannot change: the chain id and block 0 of the page's own endpoint, and a
+ * contract call or code read at a fixed block number. The page reads the name and its records
+ * several times within one block, and each read is the same question.
+ */
+function immutableKey(
+  method: string,
+  params: readonly unknown[],
+): { key: string; ttl: number } | null {
+  if (method === "qrl_chainId") return { key: method, ttl: RPC_IMMUTABLE_TTL_MS };
+  if (method === "qrl_getBlockByNumber" && params[0] === "0x0" && params[1] === false)
+    return { key: "genesis", ttl: RPC_IMMUTABLE_TTL_MS };
+  if (
+    (method === "qrl_call" || method === "qrl_getCode") &&
+    typeof params[1] === "string" &&
+    /^0x[0-9a-fA-F]+$/.test(params[1])
+  )
+    return { key: `${method}:${JSON.stringify(params)}`, ttl: RPC_BLOCK_READ_TTL_MS };
+  return null;
+}
+
 export function httpProvider(url: string): RpcProvider {
   let id = 0;
+  let active = 0;
+  const waiting: (() => void)[] = [];
+  const acquire = (): Promise<void> => {
+    if (active < RPC_MAX_IN_FLIGHT) {
+      active++;
+      return Promise.resolve();
+    }
+    return new Promise<void>((resolve) => waiting.push(resolve));
+  };
+  // A finished request hands its place to the next waiting one.
+  const release = (): void => {
+    const next = waiting.shift();
+    if (next) next();
+    else active--;
+  };
+  const kept = new Map<string, { until: number; answer: Promise<unknown> }>();
+  const run = async (method: string, params: readonly unknown[]): Promise<unknown> => {
+    await acquire();
+    try {
+      return await send(method, params);
+    } finally {
+      release();
+    }
+  };
+  const send = async (method: string, params: readonly unknown[]): Promise<unknown> => {
+    const requestId = ++id;
+    const post = () =>
+      fetch(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ jsonrpc: "2.0", id: requestId, method, params }),
+        signal: AbortSignal.timeout(20_000),
+        credentials: "omit",
+      });
+    const started = Date.now();
+    let response = await post();
+    // A fetch that rejects (timeout or abort) throws out of post and is never retried.
+    for (let retry = 0; response.status === 429 && retry < RATE_LIMIT_RETRIES; retry++) {
+      const wait = rateLimitWait(response, retry);
+      // The last answer goes through the usual error handling when the next wait would pass the limit.
+      if (Date.now() - started + wait > RATE_LIMIT_TOTAL_MS) break;
+      await response.body?.cancel().catch(() => undefined);
+      await new Promise((resolve) => setTimeout(resolve, wait));
+      response = await post();
+    }
+    let body: unknown;
+    try {
+      body = await response.json();
+    } catch {
+      throw new Error(`Network request failed (${response.status})`);
+    }
+    if (!isRecord(body) || body.jsonrpc !== "2.0" || body.id !== requestId)
+      throw new Error("Invalid network response");
+    if (body.error !== undefined)
+      throw Object.assign(
+        new Error(
+          isRecord(body.error) && typeof body.error.message === "string"
+            ? body.error.message
+            : "Network request failed",
+        ),
+        isRecord(body.error) ? { code: body.error.code, data: body.error.data } : {},
+      );
+    if (!response.ok) throw new Error(`Network request failed (${response.status})`);
+    if (!("result" in body)) throw new Error("Missing network result");
+    return body.result;
+  };
   return {
-    async request({ method, params = [] }) {
-      const requestId = ++id;
-      const send = () =>
-        fetch(url, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ jsonrpc: "2.0", id: requestId, method, params }),
-          signal: AbortSignal.timeout(20_000),
-          credentials: "omit",
-        });
-      const started = Date.now();
-      let response = await send();
-      // A fetch that rejects (timeout or abort) throws out of send and is never retried.
-      for (let retry = 0; response.status === 429 && retry < RATE_LIMIT_RETRIES; retry++) {
-        const wait = rateLimitWait(response, retry);
-        // The last answer goes through the usual error handling when the next wait would pass the limit.
-        if (Date.now() - started + wait > RATE_LIMIT_TOTAL_MS) break;
-        await response.body?.cancel().catch(() => undefined);
-        await new Promise((resolve) => setTimeout(resolve, wait));
-        response = await send();
+    request({ method, params = [] }) {
+      const rule = immutableKey(method, params);
+      if (rule === null) return run(method, params);
+      const { key, ttl } = rule;
+      const held = kept.get(key);
+      if (held && held.until > Date.now()) return held.answer;
+      const answer = run(method, params);
+      if (kept.size >= RPC_BLOCK_READ_LIMIT) {
+        const oldest = kept.keys().next();
+        if (!oldest.done) kept.delete(oldest.value);
       }
-      let body: unknown;
-      try {
-        body = await response.json();
-      } catch {
-        throw new Error(`Network request failed (${response.status})`);
-      }
-      if (!isRecord(body) || body.jsonrpc !== "2.0" || body.id !== requestId)
-        throw new Error("Invalid network response");
-      if (body.error !== undefined)
-        throw Object.assign(
-          new Error(
-            isRecord(body.error) && typeof body.error.message === "string"
-              ? body.error.message
-              : "Network request failed",
-          ),
-          isRecord(body.error) ? { code: body.error.code, data: body.error.data } : {},
-        );
-      if (!response.ok) throw new Error(`Network request failed (${response.status})`);
-      if (!("result" in body)) throw new Error("Missing network result");
-      return body.result;
+      kept.set(key, { until: Date.now() + ttl, answer });
+      // Only a good answer stays.
+      answer.catch(() => {
+        if (kept.get(key)?.answer === answer) kept.delete(key);
+      });
+      return answer;
     },
   };
 }
