@@ -20,6 +20,7 @@
     "kurtosis:stop": "./scripts/kurtosis-stop.sh",
     "deploy:testnet": "node scripts/deploy-testnet.js",
     "handoff": "node scripts/handoff.js",
+    "plan:controller": "node scripts/plan-controller-deploy.js",
     "check:powers": "node scripts/check-powers.js",
     "register": "node scripts/register-and-resolve.js",
     "verify:pq": "node scripts/verify-pq-precompiles.js",

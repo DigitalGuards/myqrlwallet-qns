@@ -1,0 +1,231 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+pragma hyperion >=0.0;
+
+import {QNSHarness} from "_harness/QNSHarness.hyp";
+import {IQNSRegistry} from "_canonical/vendored/registry/IQNSRegistry.hyp";
+import {FIFSQRLRegistrar} from "_canonical/registry/FIFSQRLRegistrar.hyp";
+import {ReverseRegistrar} from "_canonical/vendored/reverseRegistrar/ReverseRegistrar.hyp";
+import {QRLPublicResolver} from "_canonical/resolvers/QRLPublicResolver.hyp";
+import {
+    QRLRegistrarController,
+    IControllerRegistrar,
+    IControllerReverseRegistrar,
+    IControllerResolver
+} from "_canonical/registry/QRLRegistrarController.hyp";
+
+/// Test-only registrar with the behavior of the registrar deployed before the
+/// resolver and TTL reset: a claim of an unowned name keeps its registry
+/// resolver and TTL.
+contract QNSLegacyRegistrar {
+    IQNSRegistry public immutable qns;
+    bytes32 public immutable baseNode;
+
+    error NotAvailable(bytes32 label, address currentOwner);
+
+    event Registered(bytes32 indexed label, address indexed owner);
+
+    constructor(IQNSRegistry _qns, bytes32 _baseNode) {
+        qns = _qns;
+        baseNode = _baseNode;
+    }
+
+    function register(bytes32 label, address owner) external {
+        bytes32 subnode = keccak256(abi.encodePacked(baseNode, label));
+        address currentOwner = qns.owner(subnode);
+        if (currentOwner != address(0) && currentOwner != msg.sender) revert NotAvailable(label, currentOwner);
+        qns.setSubnodeOwner(baseNode, label, owner);
+        emit Registered(label, owner);
+    }
+}
+
+/// Test-only answers for the wiring getters the controller reads.
+contract QNSStubWiring {
+    address private immutable registryAnswer;
+    address private immutable trustedAnswer;
+    bytes32 private immutable baseAnswer;
+
+    constructor(address registryAnswer_, address trustedAnswer_, bytes32 baseAnswer_) {
+        registryAnswer = registryAnswer_;
+        trustedAnswer = trustedAnswer_;
+        baseAnswer = baseAnswer_;
+    }
+    function qns() external view returns (address) {
+        return registryAnswer;
+    }
+    function trustedReverseRegistrar() external view returns (address) {
+        return trustedAnswer;
+    }
+    function baseNode() external view returns (bytes32) {
+        return baseAnswer;
+    }
+}
+
+/// Test-only contract caller. Its owner() answers like an Ownable contract
+/// owned by a third party, the probe the reverse registrar makes on a
+/// contract address.
+contract QNSClaimingContract {
+    address public owner;
+
+    constructor(address owner_) {
+        owner = owner_;
+    }
+    function claim(address controller_, string memory label, bool primary) external returns (bytes32) {
+        return QRLRegistrarController(controller_).claim(label, primary);
+    }
+}
+
+/// The shared harness plus a deployed QRLRegistrarController. The base
+/// harness stays unchanged so the existing suites keep their expectations.
+/// The controller starts without the ReverseRegistrar controller grant.
+abstract contract QNSControllerHarness is QNSHarness {
+    QRLRegistrarController internal controller;
+    QNSLegacyRegistrar internal legacyRegistrar;
+
+    constructor() {
+        controller = new QRLRegistrarController(
+            IControllerRegistrar(address(fifs)),
+            IControllerReverseRegistrar(address(reverseRegistrar)),
+            IControllerResolver(address(resolver))
+        );
+    }
+
+    function ctlAddress() external view returns (address) {
+        return address(controller);
+    }
+    function ctlWiring() external view returns (address, address, address, address, bytes32) {
+        return (
+            address(controller.qns()),
+            address(controller.registrar()),
+            address(controller.reverseRegistrar()),
+            address(controller.resolver()),
+            controller.baseNode()
+        );
+    }
+    function ctlMaxLabelLength() external view returns (uint256) {
+        return controller.MAX_LABEL_LENGTH();
+    }
+    function ctlPrimaryEnabled() external view returns (bool) {
+        return controller.primaryEnabled();
+    }
+    function ctlGrant(bool enabled) external {
+        reverseRegistrar.setController(address(controller), enabled);
+    }
+    function ctlClaim(uint8 a, string memory label, bool primary) external returns (bytes32) {
+        return abi.decode(
+            _act(a, address(controller), abi.encodeCall(QRLRegistrarController.claim, (label, primary))),
+            (bytes32)
+        );
+    }
+    /// Gas spent by one claim as seen from the harness, including the actor hop.
+    function ctlClaimGas(uint8 a, string memory label, bool primary) external returns (uint256 used) {
+        uint256 before = gasleft();
+        _act(a, address(controller), abi.encodeCall(QRLRegistrarController.claim, (label, primary)));
+        used = before - gasleft();
+    }
+    /// True when one claim, seen from the harness, spends less than `limit` gas.
+    function ctlClaimGasBelow(uint8 a, string memory label, bool primary, uint256 limit) external returns (bool) {
+        uint256 before = gasleft();
+        _act(a, address(controller), abi.encodeCall(QRLRegistrarController.claim, (label, primary)));
+        return before - gasleft() < limit;
+    }
+    function ctlReverseOwner(address addr) external view returns (address) {
+        return registry.owner(reverseRegistrar.node(addr));
+    }
+    function ctlReverseResolver(address addr) external view returns (address) {
+        return registry.resolver(reverseRegistrar.node(addr));
+    }
+    function ctlReverseName(address addr) external view returns (string memory) {
+        return resolver.name(reverseRegistrar.node(addr));
+    }
+    /// Registers a label to the controller through the registrar, as anyone can.
+    function ctlPlant(uint8 a, bytes32 label) external {
+        _act(a, address(fifs), abi.encodeCall(fifs.register, (label, address(controller))));
+    }
+    /// Transfers a name the actor owns to the controller.
+    function ctlTransferTo(uint8 a, bytes32 node) external {
+        _act(a, address(registry), abi.encodeCall(registry.setOwner, (node, address(controller))));
+    }
+    /// Moves the qrl node to a QNSLegacyRegistrar and points a second controller
+    /// at it. The harness is a Root controller, so it may reassign `qrl`.
+    function ctlSwitchToLegacy() external {
+        QNSLegacyRegistrar legacy = new QNSLegacyRegistrar(IQNSRegistry(address(registry)), fifs.baseNode());
+        root.setSubnodeOwner(QRL_LABEL, address(legacy));
+        legacyRegistrar = legacy;
+        controller = new QRLRegistrarController(
+            IControllerRegistrar(address(legacy)),
+            IControllerReverseRegistrar(address(reverseRegistrar)),
+            IControllerResolver(address(resolver))
+        );
+    }
+    function ctlLegacyRegister(uint8 a, bytes32 label, address owner_) external {
+        _act(a, address(legacyRegistrar), abi.encodeCall(QNSLegacyRegistrar.register, (label, owner_)));
+    }
+    /// Constructor refusals, each breaking exactly one wiring condition:
+    /// 0 resolver that does not trust the reverse registrar,
+    /// 1 registrar for another top-level node (which it owns),
+    /// 2 registrar that does not own the qrl node,
+    /// 3 reverse registrar that does not own addr.reverse,
+    /// 4 reverse registrar on another registry,
+    /// 5 resolver on another registry,
+    /// 6 contracts that report no registry.
+    function ctlWiringFailure(uint8 kind) external returns (bytes memory) {
+        IQNSRegistry registry_ = IQNSRegistry(address(registry));
+        bytes32 qrlNode = keccak256(abi.encodePacked(ROOT_NODE, QRL_LABEL));
+        IControllerRegistrar registrar_ = IControllerRegistrar(address(fifs));
+        IControllerReverseRegistrar reverse_ = IControllerReverseRegistrar(address(reverseRegistrar));
+        IControllerResolver resolver_ = IControllerResolver(address(resolver));
+        bytes32 reverseNode = keccak256(abi.encodePacked(ROOT_NODE, REVERSE_LABEL));
+        if (kind == 0) {
+            resolver_ = IControllerResolver(address(new QRLPublicResolver(registry_, address(0))));
+        } else if (kind == 1) {
+            bytes32 ethLabel = keccak256(bytes("eth"));
+            FIFSQRLRegistrar ethRegistrar = new FIFSQRLRegistrar(registry_, keccak256(abi.encodePacked(ROOT_NODE, ethLabel)));
+            root.setSubnodeOwner(ethLabel, address(ethRegistrar));
+            registrar_ = IControllerRegistrar(address(ethRegistrar));
+        } else if (kind == 2) {
+            registrar_ = IControllerRegistrar(address(new FIFSQRLRegistrar(registry_, qrlNode)));
+        } else if (kind == 3) {
+            ReverseRegistrar other = new ReverseRegistrar(registry_);
+            reverse_ = IControllerReverseRegistrar(address(other));
+            resolver_ = IControllerResolver(address(new QRLPublicResolver(registry_, address(other))));
+        } else if (kind == 4) {
+            QNSStubWiring stub = new QNSStubWiring(address(fifs), address(0), bytes32(0));
+            registry.setSubnodeOwner(reverseNode, ADDR_LABEL, address(stub));
+            reverse_ = IControllerReverseRegistrar(address(stub));
+            resolver_ = IControllerResolver(address(new QRLPublicResolver(registry_, address(stub))));
+        } else if (kind == 5) {
+            resolver_ = IControllerResolver(address(new QNSStubWiring(address(fifs), address(reverseRegistrar), bytes32(0))));
+        } else {
+            // Every contract reports no registry, so only the zero-registry check refuses.
+            QNSStubWiring noRegistryReverse = new QNSStubWiring(address(0), address(0), bytes32(0));
+            registrar_ = IControllerRegistrar(address(new QNSStubWiring(address(0), address(0), qrlNode)));
+            reverse_ = IControllerReverseRegistrar(address(noRegistryReverse));
+            resolver_ = IControllerResolver(address(new QNSStubWiring(address(0), address(noRegistryReverse), bytes32(0))));
+        }
+        bytes memory reason = "";
+        try new QRLRegistrarController(registrar_, reverse_, resolver_) returns (QRLRegistrarController) {
+        } catch (bytes memory caught) {
+            reason = caught;
+        }
+        if (kind == 4) registry.setSubnodeOwner(reverseNode, ADDR_LABEL, address(reverseRegistrar));
+        return reason;
+    }
+
+    // ---- a calling contract with an Ownable-style owner() answer ----
+    QNSClaimingContract internal claimer;
+    function ctlDeployClaimer(address claimOwner) external {
+        claimer = new QNSClaimingContract(claimOwner);
+    }
+    function ctlClaimerClaim(string memory label, bool primary) external returns (bytes32) {
+        return claimer.claim(address(controller), label, primary);
+    }
+    function ctlClaimerOwns(bytes32 node) external view returns (bool) {
+        return registry.owner(node) == address(claimer);
+    }
+    function ctlClaimerReverseOwnerIsClaimer() external view returns (bool) {
+        return registry.owner(reverseRegistrar.node(address(claimer))) == address(claimer);
+    }
+    function ctlClaimerReverseName() external view returns (string memory) {
+        return resolver.name(reverseRegistrar.node(address(claimer)));
+    }
+}

@@ -43,7 +43,7 @@ The test network keeps the alpha administration described in [`docs/DEPLOYMENT-G
 ```text
 contracts/hyperion/   Contract sources, Hyperion only
   vendored/           Ports of ENS v1 contracts and a minimal OpenZeppelin subset (MIT)
-  registry/           FIFSQRLRegistrar
+  registry/           FIFSQRLRegistrar, QRLRegistrarController
   resolvers/          QRLPublicResolver and its authorization library
   reverse/            QRLAddressReverse, the 64-byte reverse-label encoder
   crypto/             QRLSignatureVerifier
@@ -69,6 +69,7 @@ Sources are under `contracts/hyperion/`. The deploy script deploys the first six
 | `Root` | `vendored/root/` | Owns the root node. Controllers assign unlocked top-level labels; the owner manages controllers, locks labels and sets the root resolver | ENS `Root`; `renounceOwnership` disabled in the current source |
 | `ReverseRegistrar` | `vendored/reverseRegistrar/` | Owns `addr.reverse`; lets an address claim and name its reverse node | ENS `ReverseRegistrar`; 128-character reverse labels; `renounceOwnership` disabled in the current source |
 | `FIFSQRLRegistrar` | `registry/` | Owns `qrl`; free first-come claims of `.qrl` names | Derived from ENS `FIFSRegistrar`; adds a `Registered` event, `available(bytes32)` and the resolver and TTL reset on a fresh claim |
+| `QRLRegistrarController` | `registry/` | Claims a `.qrl` name for the caller in one transaction: register, resolver, address, spelling and optionally the primary name. Not deployed yet; [`docs/REGISTRAR-CONTROLLER.md`](docs/REGISTRAR-CONTROLLER.md) | QNS |
 | `QRLPublicResolver` | `resolvers/` | Address, name, text and contenthash records; record versions | Derived from ENS `PublicResolver`; writes need the node owner, and the trusted reverse registrar may also call `setName`; no operator approvals, delegates or multichain addresses |
 | `QRLSignatureVerifier` | `crypto/` | SHAKE256 digest and ML-DSA-87 verification with `QNS-SIGN-v1` | QNS |
 | `QRLAddressReverse` | `reverse/` | Library: a 64-byte address as 128 lowercase hex characters, used by `ReverseRegistrar` | QNS |

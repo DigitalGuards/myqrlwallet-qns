@@ -16,6 +16,7 @@ Deployable contracts are listed in `scripts/compile-hyperion.js`:
 - `Root`
 - `ReverseRegistrar`
 - `FIFSQRLRegistrar`
+- `QRLRegistrarController` (claims a name in one transaction; see [`docs/REGISTRAR-CONTROLLER.md`](../../docs/REGISTRAR-CONTROLLER.md))
 - `QRLPublicResolver`
 - `QRLSignatureVerifier`
 
