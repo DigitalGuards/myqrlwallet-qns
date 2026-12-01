@@ -15,7 +15,12 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-function show(status: TransactionUpdate["status"], walletLink: string | null, onStop?: () => void) {
+function show(
+  status: TransactionUpdate["status"],
+  walletLink: string | null,
+  onStop?: () => void,
+  computerRelay = false,
+) {
   render(
     <ClaimProgress
       name="alice.qrl"
@@ -26,6 +31,7 @@ function show(status: TransactionUpdate["status"], walletLink: string | null, on
       running
       walletLink={walletLink}
       onStop={onStop}
+      computerRelay={computerRelay}
     />,
   );
 }
@@ -73,4 +79,25 @@ it("offers Stop waiting only while something waits on the wallet", () => {
   cleanup();
   show("approval", null);
   expect(screen.queryByRole("button", { name: "Stop waiting" })).toBeNull();
+});
+
+it("tells a computer page where to approve, after the same wait, without a link", () => {
+  show("approval", null, undefined, true);
+  expect(screen.queryByRole("link", { name: "Open your wallet" })).toBeNull();
+  expect(screen.queryByText(/Open the MyQRLWallet app/)).toBeNull();
+  act(() => {
+    vi.advanceTimersByTime(APPROVAL_HELP_AFTER_MS + 1);
+  });
+  expect(
+    screen.getAllByText("Open the MyQRLWallet app on your phone to confirm this step."),
+  ).toHaveLength(1);
+  expect(screen.queryByRole("link", { name: "Open your wallet" })).toBeNull();
+});
+
+it("keeps the phone wording on a phone", () => {
+  show("approval", LINK, undefined, false);
+  act(() => {
+    vi.advanceTimersByTime(APPROVAL_HELP_AFTER_MS + 1);
+  });
+  expect(screen.getAllByText(HELP)).toHaveLength(1);
 });

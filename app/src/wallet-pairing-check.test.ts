@@ -250,3 +250,74 @@ describe("waiting for the pairing check", () => {
     expect(add.mock.calls.length).toBeGreaterThan(0);
   });
 });
+
+describe("reads through the wallet at pairing and after a reload", () => {
+  /** A wallet whose account answer comes when the test says so. */
+  class Undecided extends Wallet {
+    shared = false;
+    release: (accounts: string[]) => void = () => undefined;
+    override getAccounts(): string[] {
+      return this.shared ? this.accounts : [];
+    }
+    override request(args: { method: string; params?: unknown[] }): Promise<unknown> {
+      if (args.method === "qrl_requestAccounts")
+        return new Promise((resolve) => {
+          this.release = (accounts) => {
+            this.shared = true;
+            resolve(accounts);
+          };
+        });
+      return super.request(args);
+    }
+  }
+
+  it("reads block 0 once for a pairing and not again after a reload", async () => {
+    const relay = new Undecided();
+    const controller = new WalletController(config, () => relay);
+    stops.push(controller.start());
+    await controller.pair();
+    relay.stored = true;
+    relay.connected = true;
+    // The wallet is in the channel before any account is approved.
+    relay.emit("statusChanged", "connected");
+    relay.emit("connect");
+    relay.emit("connect");
+    await settle();
+    expect(relay.reads).toBe(0);
+    relay.release([ACCOUNT]);
+    await settle();
+    // The library reports the account and the connection again after the approval.
+    relay.emit("accountsChanged", [ACCOUNT]);
+    relay.emit("connect");
+    relay.emit("statusChanged", "connected");
+    await settle();
+    expect(controller.getSnapshot().account).toBe(ACCOUNT);
+    expect(relay.reads).toBe(1);
+    // A reload: a new page with the same stored pairing.
+    const again = new Wallet();
+    again.stored = true;
+    again.connected = true;
+    const reloaded = new WalletController(config, () => again);
+    stops.push(reloaded.start());
+    await settle();
+    again.emit("connect");
+    again.emit("statusChanged", "connected");
+    await settle();
+    expect(reloaded.getSnapshot().account).toBe(ACCOUNT);
+    expect(again.reads).toBe(0);
+  });
+
+  it("counts a first account that arrives by event before the approval answer", async () => {
+    const relay = new Undecided();
+    const controller = new WalletController(config, () => relay);
+    stops.push(controller.start());
+    await controller.pair();
+    relay.stored = true;
+    relay.connected = true;
+    relay.emit("accountsChanged", [ACCOUNT]);
+    await settle();
+    relay.release([ACCOUNT]);
+    await settle();
+    expect(relay.reads).toBe(1);
+  });
+});

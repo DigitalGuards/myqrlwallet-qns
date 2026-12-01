@@ -149,7 +149,7 @@ export function transactionInFlight(update: TransactionUpdate): boolean {
 /** A step waits this long in approval before the page says where to look. */
 export const APPROVAL_HELP_AFTER_MS = 20_000;
 
-function OpenWallet({ href }: { href: string }) {
+function OpenWallet({ href }: { href: string | null }) {
   const [long, setLong] = useState(false);
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -161,12 +161,20 @@ function OpenWallet({ href }: { href: string }) {
   }, []);
   return (
     <>
-      <p>
-        <a className="wallet-link" href={href}>
-          Open your wallet
-        </a>
-      </p>
-      {long && <p className="muted">Open the MyQRLWallet app to confirm this step.</p>}
+      {href !== null && (
+        <p>
+          <a className="wallet-link" href={href}>
+            Open your wallet
+          </a>
+        </p>
+      )}
+      {long && (
+        <p className="muted">
+          {href === null
+            ? "Open the MyQRLWallet app on your phone to confirm this step."
+            : "Open the MyQRLWallet app to confirm this step."}
+        </p>
+      )}
     </>
   );
 }
@@ -188,6 +196,8 @@ interface ClaimProgressProps {
   walletLink?: string | null;
   /** The same address while the page waits on the wallet before any approval is requested. */
   checkLink?: string | null;
+  /** A relay wallet waits for approval on another device than this page. */
+  computerRelay?: boolean;
   /** Lets the user stop waiting for the wallet. Absent when nothing waits on it. */
   onStop?: (() => void) | undefined;
 }
@@ -312,6 +322,9 @@ export function ClaimProgress(props: ClaimProgressProps) {
               )}
               {update?.status === "approval" && props.walletLink && (
                 <OpenWallet href={props.walletLink} />
+              )}
+              {update?.status === "approval" && !props.walletLink && props.computerRelay && (
+                <OpenWallet href={null} />
               )}
               {update?.hash && (
                 <a

@@ -640,7 +640,8 @@ export class WalletController {
       const account = requireAccount(accounts);
       if (account !== this.state.account) {
         this.expectedLateResponse = undefined;
-        this.dropProof();
+        // The first account of a pairing has no earlier result to drop.
+        if (this.state.account !== null) this.dropProof();
       }
       this.update({
         lateTransaction: null,
@@ -775,6 +776,9 @@ export class WalletController {
       this.mode !== "relay" ||
       !relay.isConnected() ||
       !relay.isWalletPresent() ||
+      // Without an approved account and a channel there is nothing to bind a result to.
+      this.binding() === null ||
+      relay.getChannelId() === "" ||
       this.hasProof()
     )
       return;
@@ -891,6 +895,18 @@ export class WalletController {
       void this.phone.open(uri).catch(() => false);
     } catch {
       // The link in the claim card is the way in.
+    }
+  }
+  /** Reloads the page. The wallet connection starts with an empty request queue. */
+  reloadPage(): void {
+    location.reload();
+  }
+  /** True when this page runs on a phone. */
+  onPhone(): boolean {
+    try {
+      return this.phone.isPhone();
+    } catch {
+      return false;
     }
   }
   /** Address of the wallet app for a request that waits on this phone, else null. */

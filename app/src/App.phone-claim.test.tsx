@@ -1,10 +1,10 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import type { RpcProvider } from "@qns/sdk";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { registrationTransaction, type RpcProvider } from "@qns/sdk";
 import { ACCOUNT, config as localConfig } from "../../sdk/src/__tests__/mockProvider";
 import { deferred } from "./__tests__/mockExtension";
 import { TestWallet } from "./__tests__/mockWallet";
-import { App } from "./App";
+import { App, RECHECK_INTERVAL_MS } from "./App";
 import { isRecord } from "./rpc";
 import { readPendingClaim, savePendingClaim } from "./storage";
 import { WalletController, type PhoneHandoff } from "./wallet";
@@ -211,6 +211,54 @@ describe("stopped and failing requests", () => {
     await screen.findAllByText(/Stopped waiting for your wallet/);
     return net;
   }
+  async function stoppedWithController() {
+    const net = new Net();
+    net.gate = deferred<unknown>();
+    const { controller } = await mount(net);
+    const reload = vi.spyOn(controller, "reloadPage").mockImplementation(() => undefined);
+    await search();
+    fireEvent.click(claimButton());
+    await screen.findByText("Approve in your wallet now", { selector: "dd" });
+    fireEvent.click(screen.getByRole("button", { name: "Stop waiting" }));
+    await screen.findAllByText(/Stopped waiting for your wallet/);
+    fireEvent.click(screen.getByRole("button", { name: "Re-check name state" }));
+    await screen.findByText(/Your wallet has not answered the earlier request/);
+    return { net, reload };
+  }
+
+  it("offers a page reload while the stopped request is unanswered, and keeps the claim", async () => {
+    const { reload } = await stoppedWithController();
+    expect(screen.queryByRole("button", { name: "Claim again" })).toBeNull();
+    expect(readPendingClaim(config, ACCOUNT)).not.toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Reload this page" }));
+    expect(reload).toHaveBeenCalledTimes(1);
+  });
+
+  it("reloads the page after discarding in that state", async () => {
+    const { reload } = await stoppedWithController();
+    fireEvent.click(screen.getByRole("button", { name: "Discard pending state" }));
+    expect(readPendingClaim(config, ACCOUNT)).toBeNull();
+    expect(reload).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not reload when discarding with no unanswered request", async () => {
+    const net = new Net();
+    net.gate = deferred<unknown>();
+    const { controller } = await mount(net);
+    const reload = vi.spyOn(controller, "reloadPage").mockImplementation(() => undefined);
+    await search();
+    fireEvent.click(claimButton());
+    await screen.findByText("Approve in your wallet now", { selector: "dd" });
+    act(() => {
+      net.emit("accountsChanged", [`Q${"b".repeat(128)}`]);
+    });
+    act(() => {
+      net.emit("accountsChanged", [ACCOUNT]);
+    });
+    await screen.findByRole("button", { name: "Discard pending state" });
+    fireEvent.click(screen.getByRole("button", { name: "Discard pending state" }));
+    expect(reload).not.toHaveBeenCalled();
+  });
 
   it("keeps the saved request when a stopped request ends without an answer from the wallet", async () => {
     const net = await stopped();
@@ -226,7 +274,7 @@ describe("stopped and failing requests", () => {
     await screen.findByRole("button", { name: "Re-check name state" });
     fireEvent.click(screen.getByRole("button", { name: "Re-check name state" }));
     await screen.findByText(
-      "The earlier request is still open in your wallet. Answer or reject it there first.",
+      "Your wallet has not answered the earlier request. If it shows the request, answer or reject it there. If it shows nothing, reload this page. Your claim is kept.",
     );
     expect(screen.queryByRole("button", { name: "Claim again" })).toBeNull();
     await act(async () => {
@@ -375,10 +423,11 @@ describe("a request that was open when the page reloaded", () => {
     await waitFor(() => {
       expect(readPendingClaim(config, ACCOUNT)?.update.hash).toBe(HASH);
     });
-    // The hash is followed at once: the page asks its own node about it.
-    await screen.findByText(
-      "Confirmation is still pending. Re-check name state or discard pending state to continue.",
-    );
+    // The hash is followed at once, and nothing on the page contradicts "Sent".
+    await screen.findByText("Sent (waiting for the next block, about a minute)", {
+      selector: "dd",
+    });
+    expect(screen.queryByText(/Confirmation is still pending/)).toBeNull();
   });
 
   function saveOpen(extra: Record<string, unknown> = {}) {
@@ -407,9 +456,16 @@ describe("a request that was open when the page reloaded", () => {
         error: { code: 4001, message: "User rejected" },
       });
     });
-    await screen.findByText("Request declined in your wallet. You can continue when ready.");
+    await screen.findByText("Ready. You can send this step again.");
     expect(readPendingClaim(config, ACCOUNT)).toBeNull();
     expect(screen.queryByText(/Check the pending transaction/)).toBeNull();
+    // The name's card stays and the claim can start again, with the primary tick kept.
+    await screen.findByText("Available", { selector: "dd" });
+    const tick = screen.getByLabelText("Use as my primary name");
+    expect(tick instanceof HTMLInputElement && tick.checked).toBe(true);
+    await waitFor(() => {
+      expect(claimButton().hasAttribute("disabled")).toBe(false);
+    });
   });
 
   it("keeps the claim when the answer carries no wallet code", async () => {
@@ -473,6 +529,45 @@ describe("a request that was open when the page reloaded", () => {
       expect(readPendingClaim(config, ACCOUNT)?.update.hash).toBe(HASH);
     });
     expect(screen.getByRole("button", { name: "Check confirmation" })).toBeDefined();
+  });
+
+  it("checks a recorded hash by itself and moves on when it is confirmed", async () => {
+    vi.useFakeTimers({
+      toFake: ["setInterval", "clearInterval", "Date"],
+      shouldAdvanceTime: true,
+    });
+    try {
+      const net = new Net();
+      const hash = await net.request({
+        method: "qrl_sendTransaction",
+        params: [registrationTransaction("alice", ACCOUNT, "register", config)],
+      });
+      if (typeof hash !== "string") throw new Error("Missing hash");
+      net.receiptPending = true;
+      saveOpen({ update: { step: "register", status: "unconfirmed", requestId: "abc-5", hash } });
+      await reopen(net);
+      const receipts = () =>
+        net.calls.filter((call) => call.method === "qrl_getTransactionReceipt").length;
+      const before = receipts();
+      await act(async () => {
+        vi.advanceTimersByTime(RECHECK_INTERVAL_MS + 100);
+        await vi.waitFor(() => {
+          expect(receipts()).toBeGreaterThan(before);
+        });
+      });
+      // Still unconfirmed: no sentence contradicts the step's own status.
+      expect(screen.queryByText(/Confirmation is still pending/)).toBeNull();
+      expect(readPendingClaim(config, ACCOUNT)).not.toBeNull();
+      net.receiptPending = false;
+      await act(async () => {
+        vi.advanceTimersByTime(RECHECK_INTERVAL_MS + 100);
+        await vi.waitFor(() => {
+          expect(readPendingClaim(config, ACCOUNT)).toBeNull();
+        });
+      });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("ignores an answer to another request", async () => {

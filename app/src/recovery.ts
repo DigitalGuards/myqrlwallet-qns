@@ -64,7 +64,7 @@ export function decideRecovery(
       ...keep(
         saved.update,
         result.open
-          ? "The earlier request is still open in your wallet. Answer or reject it there first."
+          ? "Your wallet has not answered the earlier request. If it shows the request, answer or reject it there. If it shows nothing, reload this page. Your claim is kept."
           : "Your wallet has not sent this step. You can claim again.",
       ),
       updates: [],

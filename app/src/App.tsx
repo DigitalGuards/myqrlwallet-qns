@@ -59,6 +59,8 @@ import {
   transactionInFlight,
 } from "./ClaimProgress";
 
+/** How often a recorded, unconfirmed transaction is checked again by itself. */
+export const RECHECK_INTERVAL_MS = 15_000;
 const PairingModal = lazy(async () => ({ default: (await import("./PairingModal")).PairingModal }));
 
 interface ClaimScope {
@@ -348,12 +350,26 @@ export function App({
       return;
     }
     const scope = claimScope(pending);
-    if (response.rejected) {
+    if (response.rejected || response.error) {
       recordSubmission(scope, { ...pending.update, status: "failed" }, pending.primary);
-      claimMessage(scope, "Request declined in your wallet. You can continue when ready.");
-    } else if (response.error) {
-      recordSubmission(scope, { ...pending.update, status: "failed" }, pending.primary);
-      claimMessage(scope, response.error);
+      // The name's card stays when the user has not gone to another name: the step can be
+      // sent again without searching.
+      const { node } = getSelection();
+      const here = node === null || node === scope.node;
+      if (here) {
+        setName(pending.name);
+        setPrimary(pending.primary ?? false);
+        void refreshName(pending.name);
+      } else void refreshName();
+      claimMessage(
+        scope,
+        response.error ??
+          (here
+            ? "Ready. You can send this step again."
+            : "Request declined in your wallet. You can continue when ready."),
+      );
+      controller.clearLateTransaction();
+      return;
     } else if (response.hash) {
       if (pending.update.status === "unconfirmed" || pending.update.status === "approval")
         autoCheck.current = response.hash;
@@ -370,6 +386,30 @@ export function App({
     void refreshName();
     controller.clearLateTransaction();
   }, [wallet.lateTransaction, wallet.account, pending, config, controller, refreshName]);
+  // A recorded hash that is not confirmed yet is checked again every 15 seconds for up to five
+  // minutes, while the user stays on that name.
+  const latestRecover = useRef(recoverPending);
+  latestRecover.current = recoverPending;
+  const watchedHash = pending?.update.hash;
+  const watchedStatus = pending?.update.status;
+  useEffect(() => {
+    if (!watchedHash || (watchedStatus !== "unconfirmed" && watchedStatus !== "pending")) return;
+    const started = Date.now();
+    const timer = setInterval(() => {
+      if (Date.now() - started > 5 * 60_000) {
+        clearInterval(timer);
+        return;
+      }
+      const watched = pendingRef.current;
+      if (!watched || claimLock.current || pendingCheck.current) return;
+      const { node } = getSelection();
+      if (node !== null && node !== claimScope(watched).node) return;
+      void latestRecover.current(false, true);
+    }, RECHECK_INTERVAL_MS);
+    return () => {
+      clearInterval(timer);
+    };
+  }, [watchedHash, watchedStatus]);
   // The request the wallet is about to answer gets its id on the saved claim, so an answer that
   // arrives after a reload can settle that claim.
   useEffect(() => {
@@ -390,7 +430,7 @@ export function App({
     const { node } = getSelection();
     if (node !== null && node !== claimScope(pending).node) return;
     autoCheck.current = null;
-    void recoverPending();
+    void recoverPending(false, true);
   }, [pending, checkingPending]);
   useEffect(() => {
     let active = true;
@@ -779,7 +819,7 @@ export function App({
     if (!isCurrentContext() || controller.getSnapshot().revision !== revision) return;
     if (result?.owner === wallet.account) await claim(result, makePrimary);
   }
-  async function recoverPending(stateOnly = false): Promise<void> {
+  async function recoverPending(stateOnly = false, quiet = false): Promise<void> {
     if (!pending || pendingCheck.current) return;
     const saved = pending;
     const scope = claimScope(saved);
@@ -894,7 +934,9 @@ export function App({
           ? null
           : trackedResult && "message" in trackedResult
             ? `Tracked transaction: ${trackedResult.message}`
-            : decision.message,
+            : quiet && decision.message?.startsWith("Confirmation is still pending")
+              ? null
+              : decision.message,
       );
       if (decision.next !== "delete") {
         for (const update of decision.updates)
@@ -928,6 +970,8 @@ export function App({
   }
   function discardPending(): void {
     if (!pending) return;
+    // An unanswered earlier request holds the wallet connection's queue until the page reloads.
+    const reload = stoppedOpenRef.current;
     savePendingClaim(config, null, pending.account);
     setPending(null);
     setUpdateState(null);
@@ -941,6 +985,7 @@ export function App({
         ? "Ready. You can send this step again."
         : "Pending state discarded. Name availability is being checked before continuing.",
     );
+    if (reload) controller.reloadPage();
   }
   async function lookUp(event: SyntheticEvent): Promise<void> {
     event.preventDefault();
@@ -1323,6 +1368,7 @@ export function App({
                   {...progress}
                   walletLink={claiming ? controller.approvalLink() : null}
                   checkLink={claiming && wallet.checking ? controller.approvalLink() : null}
+                  computerRelay={claiming && wallet.transport === "relay" && !controller.onPhone()}
                   onStop={
                     claiming &&
                     wallet.transport === "relay" &&
@@ -1414,6 +1460,17 @@ export function App({
                     Discarding browser state leaves submitted transactions on the network. Cancel an
                     outstanding approval in your wallet before retrying.
                   </p>
+                  {unsent === claimScope(pending).requestId && stoppedOpen && (
+                    <button
+                      className="mt-4 w-full"
+                      disabled={checkingPending}
+                      onClick={() => {
+                        controller.reloadPage();
+                      }}
+                    >
+                      Reload this page
+                    </button>
+                  )}
                   {unsent === claimScope(pending).requestId && !stoppedOpen && (
                     <>
                       {controller.requestStillOpen(pending.update.requestId) && (
