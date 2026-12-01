@@ -19,12 +19,18 @@ export {
   GenesisMismatchError,
   isDeployed,
   requireContract,
+  controllerAddress,
+  OPTIONAL_CONTRACT_NAMES,
 } from "./config.js";
-export type { NetworkConfig, ContractName } from "./config.js";
+export type { NetworkConfig, ContractName, OptionalContractName } from "./config.js";
 export {
   registrationName,
   registrationSteps,
   registrationPlan,
+  isStepComplete,
+  claimCallData,
+  controllerAcceptsLabel,
+  CONTROLLER_MAX_LABEL_LENGTH,
   registrationTransaction,
   readRegistrationState,
   checkRegistrationTransaction,
@@ -44,6 +50,8 @@ export type {
   RegistrationState,
   RegistrationOptions,
   RegistrationStep,
+  PlanStep,
+  ControllerState,
   RegistrationPlan,
   TransactionStatus,
   TransactionUpdate,

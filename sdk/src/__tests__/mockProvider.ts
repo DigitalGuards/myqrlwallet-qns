@@ -30,6 +30,12 @@ export const config = parseNetworkConfig({
     QRLSignatureVerifier: `Q${"6".repeat(128)}`,
   },
 });
+export const CONTROLLER = `Q${"7".repeat(128)}`;
+/** The same record with the one-transaction claim controller listed. */
+export const controllerConfig = {
+  ...config,
+  contracts: { ...config.contracts, QRLRegistrarController: CONTROLLER },
+};
 export interface SentTransaction {
   from: string;
   to: string;
@@ -50,6 +56,10 @@ export class MockChain implements RpcProvider {
   receiptPending = false;
   confirmedNonce = 0n;
   rejectSend = 0;
+  /** The controller is a controller on the reverse registrar, so a claim can set the primary name. */
+  primaryGrant = true;
+  /** The controller getter that answers with another address (wiring mismatch). */
+  controllerMismatch: "qns" | "registrar" | "reverseRegistrar" | "resolver" | null = null;
   noCode = false;
   afterReceipt: (() => void) | null = null;
   calls: { method: string; params?: unknown[] }[] = [];
@@ -126,7 +136,35 @@ export class MockChain implements RpcProvider {
     );
   }
 
+  /** What QRLRegistrarController.claim does for the sender, without the label rule. */
+  private claim(tx: SentTransaction): void {
+    const flag = BigInt(`0x${tx.data.slice(10 + 128, 10 + 256)}`) === 1n;
+    const length = Number(BigInt(`0x${tx.data.slice(10 + 256, 10 + 384)}`));
+    const bytes = new Uint8Array(length);
+    for (let i = 0; i < length; i++)
+      bytes[i] = parseInt(tx.data.slice(10 + 384 + i * 2, 10 + 386 + i * 2), 16);
+    const label = new TextDecoder().decode(bytes);
+    const entry = registrationName(label);
+    if (this.owners.has(entry.node)) throw new Error("NameNotAvailable");
+    if (flag && !this.primaryGrant) throw new Error("PrimaryNotEnabled");
+    const owner = `Q${tx.from.slice(1).toLowerCase()}`;
+    this.seed(label, owner);
+    this.resolvers.set(entry.node, config.contracts.QRLPublicResolver ?? ZERO_ADDRESS);
+    this.addresses.set(entry.node, owner);
+    this.resolverLog("AddrChanged(bytes32,address)", entry.node, `0x${addressWord(owner)}`);
+    this.spellings.set(entry.node, entry.name);
+    this.resolverLog("NameChanged(bytes32,string)", entry.node, `0x${stringArgument(entry.name)}`);
+    if (flag) {
+      this.primary = entry.name;
+      this.resolvers.set(reverseNodeFor(owner), config.contracts.QRLPublicResolver ?? ZERO_ADDRESS);
+    }
+  }
+
   private mutate(tx: SentTransaction): void {
+    if (tx.data.startsWith(selector("claim(string,bool)"))) {
+      this.claim(tx);
+      return;
+    }
     const sig = tx.data.slice(0, 10);
     const node = tx.data.slice(10, 74);
     const address = `Q${tx.data.slice(138, 266)}`;
@@ -279,7 +317,21 @@ export class MockChain implements RpcProvider {
     const sig = call.data.slice(0, 10);
     const node = `0x${call.data.slice(10, 74)}`;
     const address = (value: string | undefined | null) => `0x${addressWord(value ?? ZERO_ADDRESS)}`;
-    if (sig === selector("qns()")) return address(config.contracts.QNSRegistry);
+    if (sig === selector("primaryEnabled()")) return `0x${uintWord(this.primaryGrant ? 1n : 0n)}`;
+    if (sig === selector("registrar()"))
+      return address(
+        this.controllerMismatch === "registrar" ? OTHER : config.contracts.FIFSQRLRegistrar,
+      );
+    if (sig === selector("reverseRegistrar()"))
+      return address(
+        this.controllerMismatch === "reverseRegistrar" ? OTHER : config.contracts.ReverseRegistrar,
+      );
+    if (sig === selector("resolver()"))
+      return address(
+        this.controllerMismatch === "resolver" ? OTHER : config.contracts.QRLPublicResolver,
+      );
+    if (sig === selector("qns()"))
+      return address(this.controllerMismatch === "qns" ? OTHER : config.contracts.QNSRegistry);
     if (sig === selector("baseNode()")) return `0x${bytes32Word(nodeToHex(namehash("qrl")))}`;
     if (sig === selector("defaultResolver()")) return address(config.contracts.QRLPublicResolver);
     if (sig === selector("trustedReverseRegistrar()"))

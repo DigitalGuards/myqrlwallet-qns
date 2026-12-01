@@ -2,7 +2,9 @@ import { useEffect, useState } from "react";
 import { buildSite } from "./buildSite";
 import { explorerTxUrl } from "./explorer";
 import {
+  controllerAddress,
   requireContract,
+  isStepComplete,
   registrationPlan,
   registrationSteps,
   type RegistrationPlan,
@@ -15,6 +17,14 @@ import {
 
 export const claimSteps: readonly RegistrationStep[] = registrationSteps;
 export const stepDetails = {
+  claim: {
+    title: "Claim the name",
+    description: (name: string) =>
+      `Registers ${name} to your address, points it to you and stores its name text in one transaction.`,
+    role: "Registrar controller",
+    contract: "QRLRegistrarController",
+    function: "claim(label, primary)",
+  },
   register: {
     title: "Claim the name",
     description: (name: string) => `Registers ${name} to your address.`,
@@ -231,12 +241,15 @@ function progressFor({
       .filter((step) => step !== "primary" || primary)
       .map((step) => ({ step, required: true }));
   const steps = entries.map(({ step }) => step);
+  // The singular forms are for the one-transaction claim; the five-step texts stay as they were.
+  const oneStepClaim = steps.includes("claim");
   const progress = entries.map(({ step, required }) => {
     const update = updates.find((item) => item.step === step);
     return {
       step,
       update:
-        (!required || (!running && state?.complete[step])) &&
+        (!required ||
+          (!running && state !== null && state !== undefined && isStepComplete(state, step))) &&
         (!update || update.status === "skipped" || (update.status === "failed" && !update.hash))
           ? { ...update, step, status: "skipped" as const }
           : update,
@@ -257,9 +270,9 @@ function progressFor({
   const summary = ready
     ? `${name} is ready. It resolves to your address${state?.complete.primary ? " and is your primary name" : ""}.`
     : running || updates.length > 0
-      ? `Claiming ${name}: ${done} of ${steps.length} steps done, ${nextStepMessage(current?.update, done === steps.length, running)}.`
+      ? `Claiming ${name}: ${done} of ${steps.length} ${oneStepClaim && steps.length === 1 ? "step" : "steps"} done, ${nextStepMessage(current?.update, done === steps.length, running)}.`
       : plan
-        ? `Set up ${name}: ${remainingApprovals(plan)} wallet approvals remaining.`
+        ? `Set up ${name}: ${remainingApprovals(plan)} wallet ${oneStepClaim && remainingApprovals(plan) === 1 ? "approval" : "approvals"} remaining.`
         : searchError
           ? "Check the error below and search again."
           : searching
@@ -286,7 +299,10 @@ export function ClaimProgress(props: ClaimProgressProps) {
       <ol aria-label="Claim steps">
         {progress.map(({ step, update }, index) => {
           const detail = stepDetails[step];
-          const address = requireContract(config, detail.contract);
+          const address =
+            detail.contract === "QRLRegistrarController"
+              ? (controllerAddress(config) ?? "")
+              : requireContract(config, detail.contract);
           return (
             <li key={step} aria-current={!ready && current?.step === step ? "step" : undefined}>
               <p className="step-number">

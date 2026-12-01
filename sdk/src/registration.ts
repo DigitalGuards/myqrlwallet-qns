@@ -1,5 +1,6 @@
 import {
   addressWord,
+  boolWord,
   bytes32Word,
   call,
   canonicalAddress,
@@ -14,12 +15,14 @@ import {
   selector,
   stringArgument,
   toQuantity,
+  uintWord,
   ZERO_ADDRESS,
 } from "./abi.js";
 import {
   assertChainId,
   assertGenesis,
   assertNetwork,
+  controllerAddress,
   CONTRACT_NAMES,
   requireContract,
   type NetworkConfig,
@@ -101,6 +104,19 @@ export async function assertDeployment(context: RegistrationContext): Promise<vo
     if (decodeAddress(await call(provider, address, "qns()")) !== registry)
       throw new Error("QNS registry wiring mismatch");
   }
+  const controller = controllerAddress(config);
+  if (controller !== null) {
+    const code = await provider.request({ method: "qrl_getCode", params: [controller, "latest"] });
+    if (!isHexBytes(code) || code === "0x" || /^0x0+$/.test(code))
+      throw new Error("No contract code for QRLRegistrarController");
+    if (
+      decodeAddress(await call(provider, controller, "qns()")) !== registry ||
+      decodeAddress(await call(provider, controller, "registrar()")) !== registrar ||
+      decodeAddress(await call(provider, controller, "reverseRegistrar()")) !== reverse ||
+      decodeAddress(await call(provider, controller, "resolver()")) !== resolver
+    )
+      throw new Error("QNS claim controller wiring mismatch");
+  }
   const tld = nodeToHex(namehash("qrl"));
   if (
     (await call(provider, registrar, "baseNode()")) !== `0x${bytes32Word(tld)}` ||
@@ -123,6 +139,8 @@ export async function assertDeployment(context: RegistrationContext): Promise<vo
 
 export const registrationSteps = ["register", "resolver", "address", "name", "primary"] as const;
 export type RegistrationStep = (typeof registrationSteps)[number];
+/** A step of a plan: the five writes, or the one-transaction claim through the controller. */
+export type PlanStep = RegistrationStep | "claim";
 export type TransactionStatus =
   | "approval"
   | "pending"
@@ -136,7 +154,7 @@ export type TransactionStatus =
   | "incomplete"
   | "verification-failed";
 export interface TransactionUpdate {
-  step: RegistrationStep;
+  step: PlanStep;
   status: TransactionStatus;
   readonly hash?: string;
   readonly nonce?: string;
@@ -144,16 +162,53 @@ export interface TransactionUpdate {
   message?: string;
 }
 
+/**
+ * The labels the controller accepts: bytes a-z, 0-9 and hyphen, 1 to 63 of them, no hyphens at
+ * positions 3 and 4. The same rule as QRLRegistrarController._checkLabel; a label it refuses
+ * takes the step-by-step flow.
+ */
+export const CONTROLLER_MAX_LABEL_LENGTH = 63;
+export function controllerAcceptsLabel(label: string): boolean {
+  return (
+    label.length >= 1 &&
+    label.length <= CONTROLLER_MAX_LABEL_LENGTH &&
+    /^[a-z0-9-]+$/.test(label) &&
+    !(label.length >= 4 && label[2] === "-" && label[3] === "-")
+  );
+}
+
+/** Call data of claim(string,bool): offset word, flag word, then length and padded bytes. */
+export function claimCallData(label: string, primary: boolean): string {
+  return (
+    selector("claim(string,bool)") +
+    uintWord(128n) +
+    boolWord(primary) +
+    stringArgument(label).slice(128)
+  );
+}
+
 /** Expected zero-value call, shared by submission and recovery. */
 export function registrationTransaction(
   input: string,
   account: string,
-  step: RegistrationStep,
+  step: PlanStep,
   config: NetworkConfig,
+  claimPrimary = false,
 ): { from: string; to: string; data: string; chainId: string; value: string } {
-  const { name, node, labelHash } = registrationName(input);
+  const { name, node, label, labelHash } = registrationName(input);
   const from = canonicalAddress(account);
   const resolver = requireContract(config, "QRLPublicResolver");
+  if (step === "claim") {
+    const controller = controllerAddress(config);
+    if (controller === null) throw new Error("This network has no claim controller");
+    return {
+      from,
+      to: controller,
+      data: claimCallData(label, claimPrimary),
+      chainId: toQuantity(BigInt(config.chainId)),
+      value: "0x0",
+    };
+  }
   const calls = {
     register: {
       to: requireContract(config, "FIFSQRLRegistrar"),
@@ -276,18 +331,48 @@ function isExecutionRevert(error: unknown): error is { message: string } {
   );
 }
 
+/** Present when the one-transaction claim can run: a listed controller, a free name, a label it takes. */
+export interface ControllerState {
+  /** The controller may set the caller's primary name in the same transaction. */
+  primaryEnabled: boolean;
+}
+
 export interface RegistrationState extends NameRecords {
   owner: string | null;
   primary: string | null;
   complete: Record<RegistrationStep, boolean>;
   /** Writes needed after preceding setup steps succeed, using this snapshot's records. */
   required: Record<RegistrationStep, boolean>;
+  /** Null or absent: the step-by-step plan applies. */
+  controller?: ControllerState | null;
 }
 
-export type RegistrationPlan = readonly { step: RegistrationStep; required: boolean }[];
+export type RegistrationPlan = readonly { step: PlanStep; required: boolean }[];
 
-/** The ordered plan is shared by the approval count, progress display and executor. */
+/** Whether a step's result is on chain. The claim step is done when the four name writes are. */
+export function isStepComplete(
+  state: Pick<RegistrationState, "complete">,
+  step: PlanStep,
+): boolean {
+  const { complete } = state;
+  return step === "claim"
+    ? complete.register && complete.resolver && complete.address && complete.name
+    : complete[step];
+}
+
+/**
+ * The ordered plan is shared by the approval count, progress display and executor. A free name
+ * on a network with a claim controller takes one step, plus the primary step when the
+ * controller cannot set the primary name itself. Every other case takes the five steps.
+ */
 export function registrationPlan(state: RegistrationState, primary: boolean): RegistrationPlan {
+  if (state.controller)
+    return [
+      { step: "claim", required: true },
+      ...(primary && !state.controller.primaryEnabled
+        ? [{ step: "primary" as const, required: state.required.primary }]
+        : []),
+    ];
   return registrationSteps
     .filter((step) => step !== "primary" || primary)
     .map((step) => ({ step, required: state.required[step] }));
@@ -321,11 +406,22 @@ export async function readRegistrationState(
   const owned = owner === canonicalAddress(account);
   const selected = owned && records.resolverStatus === "usable" && resolver === publicResolver;
   const forward = selected && address === canonicalAddress(account);
+  // The one-transaction claim is offered for a free name with a label the controller takes.
+  const controllerAt = controllerAddress(context.config);
+  const controller: ControllerState | null =
+    controllerAt !== null && owner === null && controllerAcceptsLabel(registrationName(input).label)
+      ? {
+          primaryEnabled: decodeBool(
+            await call(provider, controllerAt, "primaryEnabled()", "", block),
+          ),
+        }
+      : null;
   await assertNetwork(context.provider, context.config);
   return {
     owner,
     ...records,
     primary,
+    ...(controllerAt !== null ? { controller } : {}),
     complete: {
       register: owned,
       resolver: selected,
@@ -343,7 +439,11 @@ export async function readRegistrationState(
   };
 }
 
-type ExpectedTransaction = ReturnType<typeof registrationTransaction> & { nonce?: string };
+type ExpectedTransaction = ReturnType<typeof registrationTransaction> & {
+  nonce?: string;
+  /** Other call data this step may carry (the claim with and without the primary flag). */
+  alternateData?: readonly string[];
+};
 
 export class TransactionMismatchError extends Error {
   constructor() {
@@ -369,7 +469,9 @@ async function transactionNonce(
       canonicalAddress(tx.from) !== expected.from ||
       canonicalAddress(tx.to) !== expected.to ||
       typeof tx.input !== "string" ||
-      tx.input.toLowerCase() !== expected.data.toLowerCase() ||
+      ![expected.data, ...(expected.alternateData ?? [])].some(
+        (data) => typeof tx.input === "string" && tx.input.toLowerCase() === data.toLowerCase(),
+      ) ||
       quantity(tx.chainId) !== quantity(expected.chainId) ||
       quantity(tx.value) !== 0n ||
       (expected.nonce !== undefined && quantity(tx.nonce) !== quantity(expected.nonce))
@@ -412,6 +514,13 @@ export async function checkRegistrationTransaction(
         receiptTimeoutMs: 0,
         expected: {
           ...registrationTransaction(input, account, update.step, context.config),
+          ...(update.step === "claim"
+            ? {
+                alternateData: [
+                  registrationTransaction(input, account, "claim", context.config, true).data,
+                ],
+              }
+            : {}),
           ...(update.nonce !== undefined ? { nonce: update.nonce } : {}),
         },
       });
@@ -602,9 +711,11 @@ async function assertSigner(options: RegistrationOptions): Promise<string> {
 }
 
 async function send(
-  step: RegistrationStep,
+  step: PlanStep,
   input: string,
   options: RegistrationOptions,
+  /** The claim also sets the primary name. */
+  claimPrimary = false,
 ): Promise<void> {
   let hash: string | undefined;
   let nonce: string | undefined;
@@ -612,7 +723,7 @@ async function send(
   let mined = false;
   try {
     await assertSigner(options);
-    const tx = registrationTransaction(input, options.account, step, options.config);
+    const tx = registrationTransaction(input, options.account, step, options.config, claimPrimary);
     const estimate = quantity(
       await options.provider.request({ method: "qrl_estimateGas", params: [tx] }),
     );
@@ -655,7 +766,7 @@ async function send(
       ...(nonce !== undefined ? { nonce } : {}),
     });
     if (
-      step === "primary" &&
+      (step === "primary" || claimPrimary) &&
       (await verifyReverse(options.account, {
         registry: requireContract(options.config, "QNSRegistry"),
         provider: options.provider,
@@ -663,7 +774,8 @@ async function send(
     )
       throw new IncompleteRegistrationError();
     const state = await readRegistrationState(input, options.account, options);
-    if (!state.complete[step]) throw new IncompleteRegistrationError();
+    if (!isStepComplete(state, step) || (claimPrimary && !state.complete.primary))
+      throw new IncompleteRegistrationError();
     options.onUpdate({
       step,
       status: "confirmed",
@@ -769,7 +881,7 @@ export async function registerName(input: string, options: RegistrationOptions):
   const registry = requireContract(options.config, "QNSRegistry");
   const resolver = requireContract(options.config, "QRLPublicResolver");
   const readConfig = { registry, provider: options.provider };
-  const completed: RegistrationStep[] = [];
+  const completed: PlanStep[] = [];
   async function requireOwner(): Promise<void> {
     if ((await nameOwner(name, options)) !== account)
       throw new Error("Name ownership changed. Check the name before continuing.");
@@ -782,7 +894,13 @@ export async function registerName(input: string, options: RegistrationOptions):
       throw new Error("Name spelling verification failed");
   }
   // The snapshot fixes the plan. Live guards authorize each step and preserve prior records.
-  async function requiresWrite(step: RegistrationStep): Promise<boolean> {
+  async function requiresWrite(step: PlanStep): Promise<boolean> {
+    if (step === "claim") {
+      const owner = await nameOwner(name, options);
+      if (owner !== null && owner !== account)
+        throw new Error("This name is already owned by another account");
+      return owner === null;
+    }
     if (step === "register") {
       const owner = await nameOwner(name, options);
       if (owner !== null && owner !== account)
@@ -820,26 +938,30 @@ export async function registerName(input: string, options: RegistrationOptions):
   for (const { step, required } of plan) {
     await assertSigner(options);
     const state = await readRegistrationState(name, account, options);
-    if (step !== "register" && state.owner !== account)
+    if (step !== "register" && step !== "claim" && state.owner !== account)
       throw new Error("Name ownership changed. Check the name before continuing.");
-    if (completed.some((previous) => !state.complete[previous]))
+    if (completed.some((previous) => !isStepComplete(state, previous)))
       throw new IncompleteRegistrationError();
-    if (state.required[step] !== required) throw changed();
+    if ((step === "claim" ? state.controller != null : state.required[step]) !== required)
+      throw changed();
     if ((await requiresWrite(step)) !== required) throw changed();
+    // The controller sets the primary name in the same transaction when it can.
+    const claimPrimary =
+      step === "claim" && options.primary && state.controller?.primaryEnabled === true;
     if (!required) {
-      if (!state.complete[step]) throw new IncompleteRegistrationError();
+      if (!isStepComplete(state, step)) throw new IncompleteRegistrationError();
       options.onUpdate({ step, status: "skipped" });
     } else {
-      if (step === "register" && !(await isAvailable(name, options)))
+      if ((step === "register" || step === "claim") && !(await isAvailable(name, options)))
         throw new Error("This name is no longer available");
-      await send(step, name, options);
+      await send(step, name, options, claimPrimary);
     }
     completed.push(step);
-    if (step === "name") {
+    if (step === "name" || step === "claim") {
       await requireSpelling();
       await requireOwner();
     }
-    if (step === "primary" && (await verifyReverse(account, readConfig)) !== name)
+    if ((step === "primary" || claimPrimary) && (await verifyReverse(account, readConfig)) !== name)
       throw new Error("Primary name verification failed");
   }
   return name;

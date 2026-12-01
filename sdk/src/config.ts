@@ -1,13 +1,18 @@
 import { isRecord, quantity } from "./abi.js";
 import { CONTRACT_NAMES, type ContractName, type NetworkConfig } from "./networkConfig.js";
 import type { RpcProvider } from "./resolver.js";
-export { CONTRACT_NAMES, parseNetworkConfig } from "./networkConfig.js";
-export type { ContractName, NetworkConfig } from "./networkConfig.js";
+export { CONTRACT_NAMES, OPTIONAL_CONTRACT_NAMES, parseNetworkConfig } from "./networkConfig.js";
+export type { ContractName, NetworkConfig, OptionalContractName } from "./networkConfig.js";
 
 export function requireContract(config: NetworkConfig, name: ContractName): string {
   const address = config.contracts[name];
   if (address === null) throw new Error("QNS deployment is pending on this network");
   return address;
+}
+
+/** The one-transaction claim contract of this record, or null when the record does not list it. */
+export function controllerAddress(config: NetworkConfig): string | null {
+  return config.contracts.QRLRegistrarController ?? null;
 }
 
 export function isDeployed(config: NetworkConfig): boolean {

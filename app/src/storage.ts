@@ -86,6 +86,7 @@ export function readPendingClaim(
     const { step, hash, nonce, requestId, status: savedStatus } = value.update;
     if (
       (step !== "register" &&
+        step !== "claim" &&
         step !== "resolver" &&
         step !== "address" &&
         step !== "name" &&

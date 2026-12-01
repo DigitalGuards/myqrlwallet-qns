@@ -1,9 +1,18 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { registrationName, registrationTransaction, type RpcProvider } from "@qns/sdk";
-import { ACCOUNT, config as baseConfig, MockChain } from "../../sdk/src/__tests__/mockProvider";
+import {
+  ACCOUNT,
+  config as baseConfig,
+  CONTROLLER,
+  MockChain,
+} from "../../sdk/src/__tests__/mockProvider";
 
 const config = { ...baseConfig, genesisHash: `0x${"a".repeat(64)}` };
+const controllerRecord = {
+  ...config,
+  contracts: { ...config.contracts, QRLRegistrarController: CONTROLLER },
+};
 import { App } from "./App";
 import { httpProvider, isRecord } from "./rpc";
 import { rememberName, savePendingClaim } from "./storage";
@@ -92,14 +101,14 @@ function seedOwned(chain: MockChain, name: string) {
   chain.spellings.set(parsed.node, parsed.name);
   rememberName(config, parsed.name);
 }
-async function mountApp(chain: MockChain, connect: boolean) {
-  const controller = new WalletController(config);
+async function mountApp(chain: MockChain, connect: boolean, record = config) {
+  const controller = new WalletController(record);
   const page = counting(chain);
   const provider: WalletProvider = {
     request: (args) => chain.request(args),
     listen: () => () => undefined,
   };
-  render(<App config={config} provider={page} controller={controller} />);
+  render(<App config={record} provider={page} controller={controller} />);
   if (connect)
     await act(() =>
       controller.connectExtension({ id: "com.qrlwallet.extension", name: "Ext", provider }),
@@ -224,5 +233,33 @@ it("E reload with a claim pending, 68 s", async () => {
   // The scan of the first page load is used again; only its tail is read.
   expect(methodCount("E0", "qrl_getLogs")).toBeGreaterThan(100);
   expect(methodCount(phase, "qrl_getLogs")).toBeLessThanOrEqual(6);
+  expect(maxInflight).toBeLessThanOrEqual(2);
+});
+
+it("F one-step claim with 60 s blocks needs fewer reads than five steps", async () => {
+  phase = "F0";
+  const chain = new Big();
+  const send = chain.request.bind(chain);
+  chain.request = (args) => {
+    if (args.method === "qrl_sendTransaction") {
+      chain.receiptPending = true;
+      setTimeout(() => {
+        chain.receiptPending = false;
+      }, 60_000);
+    }
+    return send(args);
+  };
+  await mountApp(chain, true, controllerRecord);
+  await flush(5_000);
+  fireEvent.change(screen.getByLabelText("Name"), { target: { value: "alice" } });
+  fireEvent.click(screen.getByRole("button", { name: "Search" }));
+  await flush(5_000);
+  phase = "F-claim";
+  fireEvent.click(screen.getByRole("button", { name: "Claim name" }));
+  await until(() => /alice.qrl is ready/.test(document.body.textContent ?? ""), 300_000, 1_000);
+  expect(/alice.qrl is ready/.test(document.body.textContent ?? "")).toBe(true);
+  expect(chain.sent).toHaveLength(1);
+  // One transaction: a fifth of the approvals, far fewer reads than the 286 of four steps.
+  expect(total("F-claim")).toBeLessThanOrEqual(130);
   expect(maxInflight).toBeLessThanOrEqual(2);
 });

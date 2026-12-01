@@ -23,6 +23,10 @@ export function uintWord(value: bigint): string {
   return value.toString(16).padStart(128, "0");
 }
 
+export function boolWord(value: boolean): string {
+  return uintWord(value ? 1n : 0n);
+}
+
 export function addressWord(value: string): string {
   return canonicalAddress(value).slice(1);
 }
