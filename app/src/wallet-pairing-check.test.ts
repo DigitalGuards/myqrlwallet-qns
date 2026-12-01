@@ -255,14 +255,14 @@ describe("reads through the wallet at pairing and after a reload", () => {
   /** A wallet whose account answer comes when the test says so. */
   class Undecided extends Wallet {
     shared = false;
-    release: (accounts: string[]) => void = () => undefined;
+    approve: (accounts: string[]) => void = () => undefined;
     override getAccounts(): string[] {
       return this.shared ? this.accounts : [];
     }
     override request(args: { method: string; params?: unknown[] }): Promise<unknown> {
       if (args.method === "qrl_requestAccounts")
         return new Promise((resolve) => {
-          this.release = (accounts) => {
+          this.approve = (accounts) => {
             this.shared = true;
             resolve(accounts);
           };
@@ -284,7 +284,7 @@ describe("reads through the wallet at pairing and after a reload", () => {
     relay.emit("connect");
     await settle();
     expect(relay.reads).toBe(0);
-    relay.release([ACCOUNT]);
+    relay.approve([ACCOUNT]);
     await settle();
     // The library reports the account and the connection again after the approval.
     relay.emit("accountsChanged", [ACCOUNT]);
@@ -316,7 +316,7 @@ describe("reads through the wallet at pairing and after a reload", () => {
     relay.connected = true;
     relay.emit("accountsChanged", [ACCOUNT]);
     await settle();
-    relay.release([ACCOUNT]);
+    relay.approve([ACCOUNT]);
     await settle();
     expect(relay.reads).toBe(1);
   });
