@@ -337,37 +337,70 @@ test("regression: credentials are removed when they appear alone", () => {
     assert.equal(redact("GET https://user1:hunter2pw@rpc.example.org/x failed"), "GET <redacted> failed");
 });
 
-test("generated addresses: printed addresses and hashes never change, address parts never show", () => {
-    let seed = 20261201;
+test("regression: parts shaped like 0x data are still removed", () => {
+    assert.equal(makeRedactor("https://rpc.0xdao.example.org/")("getaddrinfo ENOTFOUND rpc.0xdao.example.org"), "getaddrinfo ENOTFOUND <redacted>");
+    const token = "kT9s0xA7Qm2LpZ81bXcR4";
+    const redact = makeRedactor(`https://rpc.example.org/v2/${token}`);
+    assert.equal(redact(`request to https://rpc.example.org/v2/${token} failed`), "request to <redacted> failed");
+    assert.equal(redact(`token ${token} rejected`), "token <redacted> rejected");
+    assert.equal(makeRedactor("https://user:0xA7pass@rpc.example.org/")("bad 0xA7pass here"), "bad <redacted> here");
+});
+
+test("regression: a one-label host, a short token and a lone percent sign", () => {
+    assert.equal(makeRedactor("https://abc/")("ENOTFOUND abc, not abcdef"), "ENOTFOUND <redacted>, not abcdef");
+    assert.equal(makeRedactor("https://rpc.example.org/v2/abcd1234efgh")("invalid project id abcd1234efgh"), "invalid project id <redacted>");
+    const redact = makeRedactor("https://user:pa%ss@rpc.example.org/api/token12345678");
+    assert.equal(redact("password pa%ss, token token12345678"), "password <redacted>, token <redacted>");
+});
+
+test("generated addresses: printed data survives and every part of the address goes", () => {
+    let seed = 20261202;
     const next = () => {
         seed = (seed * 1664525 + 1013904223) >>> 0;
         return seed;
     };
-    const hex = (length) => Array.from({ length }, () => (next() % 16).toString(16)).join("");
-    const choose = (count) => 1 + (next() % count);
-    for (let round = 0; round < 300; round++) {
-        const host = `${hex(choose(6))}.${hex(choose(4))}.example.org`;
-        const segments = Array.from({ length: choose(3) }, () => hex(choose(24)));
-        const user = hex(choose(8));
-        const password = hex(choose(10));
-        const token = segments.find((segment) => segment.length >= 16);
-        const url = `https://${user}:${password}@${host}:${8000 + (next() % 1000)}/${segments.join("/")}?k=${hex(20)}`;
+    const pick = (alphabet, length) => Array.from({ length }, () => alphabet[next() % alphabet.length]).join("");
+    const letters = "abcdefghijklmnopqrstuvwxyz0123456789ABCDEFXZ";
+    const chunk = (length) => (next() % 3 === 0 ? `0x${pick("0123456789abcdefAF", Math.max(1, length - 2))}` : pick(letters, length));
+    const size = (max) => 1 + (next() % max);
+    for (let round = 0; round < 400; round++) {
+        const labelCount = size(3);
+        const host = Array.from({ length: labelCount }, () => chunk(size(8))).join(".") + (labelCount === 1 ? "" : ".example.org");
+        const hostWithPort = `${host}:${8000 + (next() % 1000)}`;
+        const segments = Array.from({ length: size(3) }, () => chunk(size(24)));
+        const user = chunk(size(8));
+        const password = chunk(size(10));
+        const queryValue = chunk(size(20));
+        const path = `/${segments.join("/")}`;
+        const url = `https://${user}:${password}@${hostWithPort}${path}?k=${queryValue}`;
         const redact = makeRedactor(url);
-        const addresses = [Q(), Q(), Q()];
-        function Q() {
-            return `Q${hex(128)}`;
-        }
-        const hashes = [`0x${hex(64)}`, `0x${hex(130)}`, `0x${hex(8)}`];
+        const secrets = new Set([url, host, hostWithPort, user, password, path, ...segments, queryValue, "k"]);
+        const addresses = [0, 1, 2].map(() => `Q${pick("0123456789abcdef", 128)}`);
+        const hashes = [`0x${pick("0123456789abcdef", 64)}`, `0x${pick("0123456789abcdef", 130)}`, `0x${pick("0123456789abcdef", 8)}`];
         const line = `to ${addresses[0]} data ${hashes[0]} Deployed QRLRegistrarController at ${addresses[1]} ${hashes[1]} (QRLRegistrarController is deployed at ${addresses[2]}) ${hashes[2]}`;
         const out = redact(line);
-        assert.deepEqual(protectedParts(out), protectedParts(line), url);
-        assert.equal(out, line, url);
-        const leaky = `connect failed: ${url} user=${user}; password=${password}; ${token ? `token=${token};` : ""}`;
+        for (const printed of [...addresses, ...hashes]) {
+            if (!secrets.has(printed)) assert.ok(out.includes(printed), `${printed} changed for ${url}`);
+        }
+        assert.deepEqual(protectedParts(out).filter((part) => !secrets.has(part)), protectedParts(line).filter((part) => !secrets.has(part)), url);
+        const alone = (label, value) => `${label}=${value};`;
+        const leaky = [
+            `connect failed: ${url}`,
+            alone("host", host),
+            alone("hostport", hostWithPort),
+            alone("user", user),
+            alone("password", password),
+            alone("path", path),
+            ...(queryValue.length >= 3 ? [alone("query", queryValue)] : []),
+            ...segments.filter((part) => part.length >= 3).map((part, index) => alone(`part${index}`, part)),
+        ].join(" ");
         const cleaned = redact(leaky);
+        for (const [label, value] of [["host", host], ["hostport", hostWithPort], ["user", user], ["password", password], ["path", path], ...(queryValue.length >= 3 ? [["query", queryValue]] : [])]) {
+            assert.equal(cleaned.includes(alone(label, value)), false, `${label} survived for ${url}`);
+        }
+        segments.filter((part) => part.length >= 3).forEach((part, index) => {
+            assert.equal(cleaned.includes(alone(`part${index}`, part)), false, `part ${part} survived for ${url}`);
+        });
         assert.equal(cleaned.includes(url), false, url);
-        assert.equal(cleaned.includes(`password=${password};`), false, url);
-        assert.equal(cleaned.includes(`user=${user};`), false, url);
-        if (token) assert.equal(cleaned.includes(`token=${token};`), false, url);
-        assert.equal(cleaned.includes(host), false, url);
     }
 });

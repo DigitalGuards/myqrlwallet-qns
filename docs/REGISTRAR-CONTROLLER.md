@@ -53,7 +53,7 @@ Unicode normalization is not attempted on chain. The registrar takes any label h
 The controller has no owner, no admin function, no storage beyond six immutables (the five getters and the `addr.reverse` node), no payable function and no upgrade hook. Its constructor refuses (`WiringMismatch`) each of these conditions, and the `QNSClaimController` suite breaks each one on its own:
 
 1. the registrar, the reverse registrar or the resolver has no code (three conditions; a zero address included);
-2. the registry the registrar reports has no code;
+2. the registry the registrar reports has no code (the zero address or any other address without code);
 3. the reverse registrar or the resolver reports another registry (two conditions);
 4. the resolver does not trust the given reverse registrar;
 5. the default resolver of the reverse registrar is not the given resolver;
@@ -61,7 +61,7 @@ The controller has no owner, no admin function, no storage beyond six immutables
 7. the registry owner of `qrl` is not the registrar;
 8. the registry owner of `addr.reverse` is not the reverse registrar.
 
-The last two would otherwise deploy a controller whose every claim reverts, and a wrong default resolver would send reverse names to a resolver the controller never wrote to. `npm run plan:controller` reads the owners and the default resolver before `--deploy` and before `--send-grant`, and reads all five getters of the deployed controller afterwards.
+The last two would otherwise deploy a controller whose every claim reverts, and the default-resolver check makes the reverse registrar's default resolver and the controller's resolver the same contract at deployment, as the SDK and the power check require. A later change of the default resolver does not change what the controller writes: it always passes its own resolver. `npm run plan:controller` reads the owners and the default resolver before `--deploy` and before `--send-grant`, and reads all five getters of the deployed controller afterwards.
 
 Step 9 needs the controller to be a controller on the ReverseRegistrar (`setController(controller, true)`, owner only). The grant is a separate decision of the owner:
 

@@ -108,60 +108,69 @@ async function assertWiring(chain, sdk, contracts) {
 }
 
 // Removes the record's RPC address from text that a failed connection can
-// carry: the whole address, its host and port, credentials, the whole path and
-// query, and any single path or query part that looks like a token (16
-// characters or more). Every Q address and 0x string is set aside first and put
-// back unchanged, so a short part of the address cannot cut a printed address
-// or calldata. Names and words are matched whole: a host called abc leaves abcdef alone.
-const TOKEN_LENGTH = 16;
-const PROTECTED = /Q[0-9a-fA-F]{128}|0x[0-9a-fA-F]+/g;
+// carry: the whole address, origin, host with port, host name, user name,
+// password, whole path, whole query, and every path or query part of 3
+// characters or more. Two rules keep printed data intact by construction:
+//   - A value with a character outside [A-Za-z0-9] (a dotted host name, host:port,
+//     the whole address, path or query, a part with a hyphen) is replaced wherever
+//     it occurs. Q addresses and 0x data hold only letters and digits, so such a
+//     value cannot lie inside them.
+//   - A value of letters and digits only (a one-label host such as abc in
+//     https://abc/, a user name, a password, a path or query part) is replaced
+//     only as a whole word: not directly next to [A-Za-z0-9_-]. A whole word
+//     cannot lie inside an address or calldata, and abcdef stays alone for abc.
+//     A 0x string that equals such a value in full is removed with it.
+const MIN_PART_LENGTH = 3;
 const escapeRegExp = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+const safeDecode = (value) => {
+    try {
+        return decodeURIComponent(value);
+    } catch {
+        return value;
+    }
+};
 
 function makeRedactor(rpcUrl) {
-    const whole = new Set();
+    const anywhere = new Set();
     const words = new Set();
-    const addWhole = (value) => {
-        if (typeof value === "string" && value.length > 0) {
-            whole.add(value);
-            whole.add(encodeURIComponent(value));
-        }
-    };
-    const addWord = (value) => {
-        if (typeof value === "string" && value.length > 0) {
-            words.add(value);
-            words.add(encodeURIComponent(value));
+    const add = (value) => {
+        if (typeof value !== "string" || value.length === 0) return;
+        for (const form of new Set([value, encodeURIComponent(value)])) {
+            (/[^A-Za-z0-9]/.test(form) ? anywhere : words).add(form);
         }
     };
     if (typeof rpcUrl === "string" && rpcUrl.length > 0) {
-        addWhole(rpcUrl);
+        add(rpcUrl);
         try {
             const url = new URL(rpcUrl);
-            for (const value of [url.href, url.origin, url.host]) addWhole(value);
-            addWord(url.hostname);
-            if (url.username) addWord(decodeURIComponent(url.username));
-            if (url.password) addWord(decodeURIComponent(url.password));
-            if (url.pathname.length > 1) addWhole(url.pathname);
-            if (url.search.length > 1) addWhole(url.search);
+            for (const value of [url.href, url.origin, url.host, url.hostname]) add(value);
+            for (const value of [url.username, url.password]) {
+                add(value);
+                add(safeDecode(value));
+            }
+            if (url.pathname.length > 1) add(url.pathname);
+            if (url.search.length > 1) add(url.search);
             const parts = [...url.pathname.split("/"), ...[...url.searchParams].flat()];
-            for (const part of parts) if (part.length >= TOKEN_LENGTH) addWord(part);
+            for (const part of parts) {
+                if (part.length >= MIN_PART_LENGTH) {
+                    add(part);
+                    add(safeDecode(part));
+                }
+            }
         } catch {
-            // Not a URL: the whole text above is all there is to remove.
+            // Not a URL: the whole text added above is all there is to remove.
         }
     }
     const bounded = (value) => new RegExp(`(?<![A-Za-z0-9_-])${escapeRegExp(value)}(?![A-Za-z0-9_-])`, "g");
+    const byLength = (a, b) => b.length - a.length;
     return (text) => {
-        const kept = [];
-        let out = String(text).replace(PROTECTED, (match) => {
-            kept.push(match);
-            return String.fromCharCode(0xe000 + kept.length - 1);
-        });
-        for (const value of [...whole].sort((a, b) => b.length - a.length)) out = out.split(value).join("<redacted>");
-        for (const value of [...words].sort((a, b) => b.length - a.length)) out = out.replace(bounded(value), "<redacted>");
-        out = out
+        let out = String(text);
+        for (const value of [...anywhere].sort(byLength)) out = out.split(value).join("<redacted>");
+        for (const value of [...words].sort(byLength)) out = out.replace(bounded(value), "<redacted>");
+        return out
             .replace(/\b(?:\d{1,3}\.){3}\d{1,3}(?::\d+)?\b/g, "<address>")
             .replace(/\[[0-9a-fA-F:]+\](?::\d+)?/g, "<address>")
             .replace(/(?<![0-9A-Za-z:])::1(?![0-9A-Za-z:])/g, "<address>");
-        return out.replace(/[\ue000-\uf8ff]/g, (mark) => kept[mark.charCodeAt(0) - 0xe000] ?? mark);
     };
 }
 

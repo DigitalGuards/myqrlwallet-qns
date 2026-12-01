@@ -177,6 +177,7 @@ abstract contract QNSControllerHarness is QNSHarness {
     /// 8 registrar without code
     /// 9 reverse registrar without code
     /// 10 resolver without code
+    /// 11 registry without code at a nonzero address
     /// The real reverse registrar's default resolver and the owner of
     /// addr.reverse change for one attempt and are restored afterwards.
     function ctlWiringFailure(uint8 kind) external returns (bytes memory) {
@@ -215,12 +216,13 @@ abstract contract QNSControllerHarness is QNSHarness {
         } else if (kind == 5) {
             resolver_ = IControllerResolver(address(new QNSStubWiring(address(fifs), address(reverseRegistrar), bytes32(0))));
             defaultMoved = true;
-        } else if (kind == 6) {
+        } else if (kind == 6 || kind == 11) {
             // Every contract reports no registry, so only the registry condition refuses.
-            QNSStubWiring noRegistryReverse = new QNSStubWiring(address(0), address(0), bytes32(0));
-            QNSStubWiring noRegistryResolver = new QNSStubWiring(address(0), address(noRegistryReverse), bytes32(0));
+            address none = kind == 6 ? address(0) : address(uint512(0xA4));
+            QNSStubWiring noRegistryReverse = new QNSStubWiring(none, address(0), bytes32(0));
+            QNSStubWiring noRegistryResolver = new QNSStubWiring(none, address(noRegistryReverse), bytes32(0));
             noRegistryReverse.setDefaultResolver(address(noRegistryResolver));
-            registrar_ = IControllerRegistrar(address(new QNSStubWiring(address(0), address(0), qrlNode)));
+            registrar_ = IControllerRegistrar(address(new QNSStubWiring(none, address(0), qrlNode)));
             reverse_ = IControllerReverseRegistrar(address(noRegistryReverse));
             resolver_ = IControllerResolver(address(noRegistryResolver));
         } else if (kind == 7) {
