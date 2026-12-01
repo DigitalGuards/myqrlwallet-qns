@@ -337,3 +337,41 @@ describe("the page's own request budget", () => {
     await expect(provider.request({ method: "qrl_chainId" })).resolves.toBe("0x1");
   });
 });
+
+describe("how long the page keeps the network answers", () => {
+  const answer = (id: number) =>
+    new Response(JSON.stringify({ jsonrpc: "2.0", id, result: "0x1" }));
+  const fetchOnce = () =>
+    vi.fn((_url: string, init: unknown) => Promise.resolve(answer(bodyOf(init).id)));
+  afterEach(() => vi.useRealTimers());
+
+  it("asks again after five minutes", async () => {
+    vi.useFakeTimers();
+    const fetch = fetchOnce();
+    vi.stubGlobal("fetch", fetch);
+    const provider = httpProvider("https://example.test");
+    await provider.request({ method: "qrl_chainId" });
+    await vi.advanceTimersByTimeAsync(4 * 60_000);
+    await provider.request({ method: "qrl_chainId" });
+    expect(fetch).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(61_000);
+    await provider.request({ method: "qrl_chainId" });
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
+
+  it("drops the chain id and block 0 on a transport error and on forgetNetwork", async () => {
+    const fetch = fetchOnce();
+    vi.stubGlobal("fetch", fetch);
+    const provider = httpProvider("https://example.test");
+    await provider.request({ method: "qrl_chainId" });
+    await provider.request({ method: "qrl_getBlockByNumber", params: ["0x0", false] });
+    fetch.mockRejectedValueOnce(new Error("offline"));
+    await expect(provider.request({ method: "qrl_blockNumber" })).rejects.toThrow("offline");
+    await provider.request({ method: "qrl_chainId" });
+    await provider.request({ method: "qrl_getBlockByNumber", params: ["0x0", false] });
+    expect(fetch).toHaveBeenCalledTimes(5);
+    provider.forgetNetwork();
+    await provider.request({ method: "qrl_chainId" });
+    expect(fetch).toHaveBeenCalledTimes(6);
+  });
+});

@@ -356,6 +356,11 @@ export function App({
   }
 
   useEffect(() => controller.start(), [controller]);
+  // A wallet chain change or a new pairing: the page's own network check asks again.
+  useEffect(() => {
+    const forget: unknown = Reflect.get(provider, "forgetNetwork");
+    if (typeof forget === "function") Reflect.apply(forget, provider, []);
+  }, [provider, wallet.revision]);
   useEffect(() => {
     controller.expectLateResponse(pending?.update.requestId);
     return () => {

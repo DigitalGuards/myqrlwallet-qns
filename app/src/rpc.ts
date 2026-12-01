@@ -67,7 +67,7 @@ function rateLimitWait(response: Response, retry: number): number {
  */
 export const RPC_MAX_IN_FLIGHT = 2;
 /** How long the page keeps the answers that never change for a network. */
-export const RPC_IMMUTABLE_TTL_MS = 10 * 60_000;
+export const RPC_IMMUTABLE_TTL_MS = 5 * 60_000;
 
 /** How long a read at a fixed block is kept, and how many such reads. */
 export const RPC_BLOCK_READ_TTL_MS = 2 * 60_000;
@@ -94,7 +94,12 @@ function immutableKey(
   return null;
 }
 
-export function httpProvider(url: string): RpcProvider {
+/** The page's node transport. `forgetNetwork` drops the kept chain id and block 0. */
+export interface PageProvider extends RpcProvider {
+  forgetNetwork(): void;
+}
+
+export function httpProvider(url: string): PageProvider {
   let id = 0;
   let active = 0;
   const waiting: (() => void)[] = [];
@@ -112,10 +117,18 @@ export function httpProvider(url: string): RpcProvider {
     else active--;
   };
   const kept = new Map<string, { until: number; answer: Promise<unknown> }>();
+  const forgetNetwork = (): void => {
+    kept.delete("qrl_chainId");
+    kept.delete("genesis");
+  };
   const run = async (method: string, params: readonly unknown[]): Promise<unknown> => {
     await acquire();
     try {
       return await send(method, params);
+    } catch (error) {
+      // A failing endpoint may be another network now: the next check asks again.
+      forgetNetwork();
+      throw error;
     } finally {
       release();
     }
@@ -163,6 +176,7 @@ export function httpProvider(url: string): RpcProvider {
     return body.result;
   };
   return {
+    forgetNetwork,
     request({ method, params = [] }) {
       const rule = immutableKey(method, params);
       if (rule === null) return run(method, params);
