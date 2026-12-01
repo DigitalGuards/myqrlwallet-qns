@@ -37,7 +37,7 @@ describe("site identity", () => {
     expect(site.title).toBe("QRL Name Service (QNS): claim your .qrl name | MyQRLWallet");
     expect(site.brand.name).toBe("MyQRLWallet");
     expect(site.networkLabels["testnet-v3-private"]).toBe("MyQRLWallet Testnet v3");
-    expect(explorerTxUrl(site.explorerTxBase, "0xab")).toBe("https://zondscan.com/tx/0xab");
+    expect(explorerTxUrl(site.explorerTxBase, "0xab")).toBe("https://shorscan.com/tx/0xab");
     expect(site.registrationRow).toEqual({ label: "Registration price", value: "Free" });
   });
 
