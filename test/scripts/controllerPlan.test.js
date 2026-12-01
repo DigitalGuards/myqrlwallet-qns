@@ -7,7 +7,7 @@ const { keccak256, utf8ToHex } = require("@theqrl/web3-utils");
 const { loadSdk } = require("../../scripts/lib/sdk");
 const { checkPowers } = require("../../scripts/lib/checkPowers");
 const { governanceMock } = require("./helpers/governanceMock");
-const { parseArguments, planController, runControllerPlan } = require("../../scripts/lib/controllerPlan");
+const { makeRedactor, parseArguments, planController, runControllerPlan } = require("../../scripts/lib/controllerPlan");
 
 const addr = (byte) => `Q${byte.repeat(64)}`;
 const CONTRACTS = {
@@ -44,6 +44,9 @@ function fakeChain(sdk, overrides = {}) {
         },
         async call(to, signature, args = []) {
             if (signature === state.failRead) throw new Error("read failed");
+            if (signature === "defaultResolver()") return `0x${word(state.defaultResolver ?? CONTRACTS.QRLPublicResolver)}`;
+            if (signature === "qns()") return `0x${word(state.controllerQns ?? CONTRACTS.QNSRegistry)}`;
+            if (signature === "baseNode()") return `0x${sdk.abi.bytes32Word(state.baseNode ?? sdk.nodeToHex(sdk.namehash("qrl")))}`;
             if (signature === "registrar()") return `0x${word(state.registrar ?? CONTRACTS.FIFSQRLRegistrar)}`;
             if (signature === "reverseRegistrar()") return `0x${word(CONTRACTS.ReverseRegistrar)}`;
             if (signature === "resolver()") return `0x${word(CONTRACTS.QRLPublicResolver)}`;
@@ -169,6 +172,8 @@ test("a failed postcondition or a wrong deployment stops the run", async () => {
         runControllerPlan({ config: makeConfig(), sdk, mode: parseArguments(args, {}), chain: fakeChain(sdk, overrides), log() {} });
     await assert.rejects(run({ noCode: true }), /No code at the configured/);
     await assert.rejects(run({ registrar: addr("ee") }), /different registrar/);
+    await assert.rejects(run({ controllerQns: addr("ee") }), /different registry/);
+    await assert.rejects(run({ baseNode: `0x${"ab".repeat(32)}` }), /different base node/);
     await assert.rejects(run({ preGranted: true }), /must not hold the grant yet/);
     await assert.rejects(run({ primaryAfterGrant: false }, ["--deploy", "--send-grant"]), /not enabled/);
     await assert.rejects(runControllerPlan({ config: makeConfig(), sdk, mode: parseArguments(["--deploy"], {}), chain: null, log() {} }), /needs a chain connection/);
@@ -238,7 +243,7 @@ test("--deploy and --send-grant refuse a registry that does not hold the wiring,
     const sdk = await loadSdk();
     const run = (overrides, args) =>
         runControllerPlan({ config: makeConfig(), sdk, mode: parseArguments(args, {}), chain: fakeChain(sdk, overrides), log() {} });
-    for (const [overrides, pattern] of [[{ qrlOwner: addr("ee") }, /owner of qrl/], [{ reverseNodeOwner: addr("ee") }, /owner of addr\.reverse/]]) {
+    for (const [overrides, pattern] of [[{ qrlOwner: addr("ee") }, /owner of qrl/], [{ reverseNodeOwner: addr("ee") }, /owner of addr\.reverse/], [{ defaultResolver: addr("ee") }, /default resolver of the ReverseRegistrar/]]) {
         const chain = fakeChain(sdk, overrides);
         await assert.rejects(runControllerPlan({ config: makeConfig(), sdk, mode: parseArguments(["--deploy"], {}), chain, log() {} }), pattern);
         assert.equal(chain.events.some((event) => event.startsWith("deploy")), false);
@@ -293,5 +298,76 @@ test("a failed connection prints neither the RPC host, its port nor the token", 
     assert.ok(text.length > 0);
     for (const secret of [SECRET, "localhost", "127.0.0.1", "::1", ":1/", "ECONNREFUSED 127"]) {
         assert.equal(text.includes(secret), false, `output must not contain ${secret}`);
+    }
+});
+
+// ---- redaction invariants (fixtures use example.org only)
+const PROTECTED_PATTERN = /Q[0-9a-fA-F]{128}|0x[0-9a-fA-F]+/g;
+const protectedParts = (text) => text.match(PROTECTED_PATTERN) ?? [];
+const address128 = (hex) => `Q${hex.repeat(Math.ceil(128 / hex.length)).slice(0, 128)}`;
+
+test("regression: a path segment of the proxy shape does not cut the network name in the header", async () => {
+    const sdk = await loadSdk();
+    const config = makeConfig({ network: "testnet-v3-private", rpcUrl: "https://rpc.example.org/api/qrl-rpc/testnet" });
+    const plain = collect();
+    const redacted = collect();
+    const redact = makeRedactor(config.rpcUrl);
+    await runControllerPlan({ config, sdk, mode: parseArguments([], {}), log: plain.log });
+    await runControllerPlan({ config, sdk, mode: parseArguments([], {}), log: (line) => redacted.log(redact(line)) });
+    assert.deepEqual(redacted.lines, plain.lines);
+    assert.match(redacted.lines[0], /\(testnet-v3-private, chain 3151999\)/);
+});
+
+test("regression: short path segments leave printed addresses alone", () => {
+    for (const [url, hex] of [["https://rpc.example.org/v1/abc", "00abc1230000def"], ["https://rpc.example.org/200", "2002002001"], ["http://abc:8545", "abcabc0123"]]) {
+        const redact = makeRedactor(url);
+        const address = address128(hex);
+        const calldata = `0x${hex}${hex}200abc`;
+        const line = `to ${address} data ${calldata} Deployed QRLRegistrarController at ${address} (QRLRegistrarController is deployed at ${address})`;
+        assert.equal(redact(line), line, url);
+    }
+    const redact = makeRedactor("http://abc:8545");
+    assert.equal(redact("connect abc:8545 failed for abc, not abcdef"), "connect <redacted> failed for <redacted>, not abcdef");
+});
+
+test("regression: credentials are removed when they appear alone", () => {
+    const redact = makeRedactor("https://user1:hunter2pw@rpc.example.org/x");
+    assert.equal(redact("bad password hunter2pw"), "bad password <redacted>");
+    assert.equal(redact("user user1 refused"), "user <redacted> refused");
+    assert.equal(redact("GET https://user1:hunter2pw@rpc.example.org/x failed"), "GET <redacted> failed");
+});
+
+test("generated addresses: printed addresses and hashes never change, address parts never show", () => {
+    let seed = 20261201;
+    const next = () => {
+        seed = (seed * 1664525 + 1013904223) >>> 0;
+        return seed;
+    };
+    const hex = (length) => Array.from({ length }, () => (next() % 16).toString(16)).join("");
+    const choose = (count) => 1 + (next() % count);
+    for (let round = 0; round < 300; round++) {
+        const host = `${hex(choose(6))}.${hex(choose(4))}.example.org`;
+        const segments = Array.from({ length: choose(3) }, () => hex(choose(24)));
+        const user = hex(choose(8));
+        const password = hex(choose(10));
+        const token = segments.find((segment) => segment.length >= 16);
+        const url = `https://${user}:${password}@${host}:${8000 + (next() % 1000)}/${segments.join("/")}?k=${hex(20)}`;
+        const redact = makeRedactor(url);
+        const addresses = [Q(), Q(), Q()];
+        function Q() {
+            return `Q${hex(128)}`;
+        }
+        const hashes = [`0x${hex(64)}`, `0x${hex(130)}`, `0x${hex(8)}`];
+        const line = `to ${addresses[0]} data ${hashes[0]} Deployed QRLRegistrarController at ${addresses[1]} ${hashes[1]} (QRLRegistrarController is deployed at ${addresses[2]}) ${hashes[2]}`;
+        const out = redact(line);
+        assert.deepEqual(protectedParts(out), protectedParts(line), url);
+        assert.equal(out, line, url);
+        const leaky = `connect failed: ${url} user=${user}; password=${password}; ${token ? `token=${token};` : ""}`;
+        const cleaned = redact(leaky);
+        assert.equal(cleaned.includes(url), false, url);
+        assert.equal(cleaned.includes(`password=${password};`), false, url);
+        assert.equal(cleaned.includes(`user=${user};`), false, url);
+        if (token) assert.equal(cleaned.includes(`token=${token};`), false, url);
+        assert.equal(cleaned.includes(host), false, url);
     }
 });

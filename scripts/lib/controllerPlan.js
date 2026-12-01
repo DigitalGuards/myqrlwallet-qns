@@ -102,31 +102,66 @@ async function assertWiring(chain, sdk, contracts) {
     if ((await owner("addr.reverse")) !== contracts.ReverseRegistrar) {
         throw new Error("The registry does not list the ReverseRegistrar of the record as owner of addr.reverse; a controller would deploy but every primary-name claim would revert");
     }
+    if (abi.decodeAddress(await chain.call(contracts.ReverseRegistrar, "defaultResolver()")) !== contracts.QRLPublicResolver) {
+        throw new Error("The default resolver of the ReverseRegistrar is not the QRLPublicResolver of the record; the controller constructor would refuse this wiring");
+    }
 }
 
-// Removes the record's RPC address, host, port and path, and any IP address,
-// from text that a failed connection can carry.
+// Removes the record's RPC address from text that a failed connection can
+// carry: the whole address, its host and port, credentials, the whole path and
+// query, and any single path or query part that looks like a token (16
+// characters or more). Every Q address and 0x string is set aside first and put
+// back unchanged, so a short part of the address cannot cut a printed address
+// or calldata. Names and words are matched whole: a host called abc leaves abcdef alone.
+const TOKEN_LENGTH = 16;
+const PROTECTED = /Q[0-9a-fA-F]{128}|0x[0-9a-fA-F]+/g;
+const escapeRegExp = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
 function makeRedactor(rpcUrl) {
-    const secrets = new Set();
-    const add = (value) => {
-        if (typeof value === "string" && value.length > 2 && value !== "/") {
-            secrets.add(value);
-            secrets.add(encodeURIComponent(value));
+    const whole = new Set();
+    const words = new Set();
+    const addWhole = (value) => {
+        if (typeof value === "string" && value.length > 0) {
+            whole.add(value);
+            whole.add(encodeURIComponent(value));
         }
     };
-    try {
-        const url = new URL(rpcUrl);
-        for (const value of [String(rpcUrl), url.href, url.origin, url.host, url.hostname, url.pathname, url.search]) add(value);
-        for (const segment of url.pathname.split("/")) add(segment);
-    } catch {
-        // No usable record yet: only the address patterns below apply.
+    const addWord = (value) => {
+        if (typeof value === "string" && value.length > 0) {
+            words.add(value);
+            words.add(encodeURIComponent(value));
+        }
+    };
+    if (typeof rpcUrl === "string" && rpcUrl.length > 0) {
+        addWhole(rpcUrl);
+        try {
+            const url = new URL(rpcUrl);
+            for (const value of [url.href, url.origin, url.host]) addWhole(value);
+            addWord(url.hostname);
+            if (url.username) addWord(decodeURIComponent(url.username));
+            if (url.password) addWord(decodeURIComponent(url.password));
+            if (url.pathname.length > 1) addWhole(url.pathname);
+            if (url.search.length > 1) addWhole(url.search);
+            const parts = [...url.pathname.split("/"), ...[...url.searchParams].flat()];
+            for (const part of parts) if (part.length >= TOKEN_LENGTH) addWord(part);
+        } catch {
+            // Not a URL: the whole text above is all there is to remove.
+        }
     }
+    const bounded = (value) => new RegExp(`(?<![A-Za-z0-9_-])${escapeRegExp(value)}(?![A-Za-z0-9_-])`, "g");
     return (text) => {
-        let out = String(text);
-        for (const secret of [...secrets].sort((a, b) => b.length - a.length)) out = out.split(secret).join("<redacted>");
-        return out
+        const kept = [];
+        let out = String(text).replace(PROTECTED, (match) => {
+            kept.push(match);
+            return String.fromCharCode(0xe000 + kept.length - 1);
+        });
+        for (const value of [...whole].sort((a, b) => b.length - a.length)) out = out.split(value).join("<redacted>");
+        for (const value of [...words].sort((a, b) => b.length - a.length)) out = out.replace(bounded(value), "<redacted>");
+        out = out
             .replace(/\b(?:\d{1,3}\.){3}\d{1,3}(?::\d+)?\b/g, "<address>")
-            .replace(/\[[0-9a-fA-F:]+\](?::\d+)?/g, "<address>");
+            .replace(/\[[0-9a-fA-F:]+\](?::\d+)?/g, "<address>")
+            .replace(/(?<![0-9A-Za-z:])::1(?![0-9A-Za-z:])/g, "<address>");
+        return out.replace(/[\ue000-\uf8ff]/g, (mark) => kept[mark.charCodeAt(0) - 0xe000] ?? mark);
     };
 }
 
@@ -157,6 +192,13 @@ async function runControllerPlan({ config, sdk, mode, chain = null, log = consol
         }
     };
     return afterDeploy(async () => {
+        const baseNodeWord = `0x${abi.bytes32Word(sdk.nodeToHex(sdk.namehash("qrl")))}`;
+        if (abi.decodeAddress(await chain.call(controller, "qns()")) !== contracts.QNSRegistry) {
+            throw new Error("The deployed controller reports a different registry");
+        }
+        if (String(await chain.call(controller, "baseNode()")).toLowerCase() !== baseNodeWord) {
+            throw new Error("The deployed controller reports a different base node");
+        }
         const reads = {
             registrar: abi.decodeAddress(await chain.call(controller, "registrar()")),
             reverseRegistrar: abi.decodeAddress(await chain.call(controller, "reverseRegistrar()")),

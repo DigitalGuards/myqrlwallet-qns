@@ -43,11 +43,15 @@ contract QNSStubWiring {
     address private immutable registryAnswer;
     address private immutable trustedAnswer;
     bytes32 private immutable baseAnswer;
+    address public defaultResolver;
 
     constructor(address registryAnswer_, address trustedAnswer_, bytes32 baseAnswer_) {
         registryAnswer = registryAnswer_;
         trustedAnswer = trustedAnswer_;
         baseAnswer = baseAnswer_;
+    }
+    function setDefaultResolver(address resolver_) external {
+        defaultResolver = resolver_;
     }
     function qns() external view returns (address) {
         return registryAnswer;
@@ -160,23 +164,33 @@ abstract contract QNSControllerHarness is QNSHarness {
     function ctlLegacyRegister(uint8 a, bytes32 label, address owner_) external {
         _act(a, address(legacyRegistrar), abi.encodeCall(QNSLegacyRegistrar.register, (label, owner_)));
     }
-    /// Constructor refusals, each breaking exactly one wiring condition:
-    /// 0 resolver that does not trust the reverse registrar,
-    /// 1 registrar for another top-level node (which it owns),
-    /// 2 registrar that does not own the qrl node,
-    /// 3 reverse registrar that does not own addr.reverse,
-    /// 4 reverse registrar on another registry,
-    /// 5 resolver on another registry,
-    /// 6 contracts that report no registry.
+    /// Constructor refusals. Each kind differs from the valid wiring in exactly
+    /// one condition of the constructor:
+    /// 0 resolver does not trust the reverse registrar
+    /// 1 registrar for another top-level node (which it owns)
+    /// 2 registrar does not own the qrl node
+    /// 3 reverse registrar does not own addr.reverse
+    /// 4 reverse registrar on another registry
+    /// 5 resolver on another registry
+    /// 6 registry without code (every contract reports the zero address)
+    /// 7 reverse registrar names another default resolver
+    /// 8 registrar without code
+    /// 9 reverse registrar without code
+    /// 10 resolver without code
+    /// The real reverse registrar's default resolver and the owner of
+    /// addr.reverse change for one attempt and are restored afterwards.
     function ctlWiringFailure(uint8 kind) external returns (bytes memory) {
         IQNSRegistry registry_ = IQNSRegistry(address(registry));
         bytes32 qrlNode = keccak256(abi.encodePacked(ROOT_NODE, QRL_LABEL));
+        bytes32 reverseNode = keccak256(abi.encodePacked(ROOT_NODE, REVERSE_LABEL));
         IControllerRegistrar registrar_ = IControllerRegistrar(address(fifs));
         IControllerReverseRegistrar reverse_ = IControllerReverseRegistrar(address(reverseRegistrar));
         IControllerResolver resolver_ = IControllerResolver(address(resolver));
-        bytes32 reverseNode = keccak256(abi.encodePacked(ROOT_NODE, REVERSE_LABEL));
+        bool defaultMoved = false;
+        bool reverseMoved = false;
         if (kind == 0) {
             resolver_ = IControllerResolver(address(new QRLPublicResolver(registry_, address(0))));
+            defaultMoved = true;
         } else if (kind == 1) {
             bytes32 ethLabel = keccak256(bytes("eth"));
             FIFSQRLRegistrar ethRegistrar = new FIFSQRLRegistrar(registry_, keccak256(abi.encodePacked(ROOT_NODE, ethLabel)));
@@ -186,29 +200,54 @@ abstract contract QNSControllerHarness is QNSHarness {
             registrar_ = IControllerRegistrar(address(new FIFSQRLRegistrar(registry_, qrlNode)));
         } else if (kind == 3) {
             ReverseRegistrar other = new ReverseRegistrar(registry_);
+            QRLPublicResolver otherResolver = new QRLPublicResolver(registry_, address(other));
+            other.setDefaultResolver(address(otherResolver));
             reverse_ = IControllerReverseRegistrar(address(other));
-            resolver_ = IControllerResolver(address(new QRLPublicResolver(registry_, address(other))));
+            resolver_ = IControllerResolver(address(otherResolver));
         } else if (kind == 4) {
             QNSStubWiring stub = new QNSStubWiring(address(fifs), address(0), bytes32(0));
+            QRLPublicResolver stubResolver = new QRLPublicResolver(registry_, address(stub));
+            stub.setDefaultResolver(address(stubResolver));
             registry.setSubnodeOwner(reverseNode, ADDR_LABEL, address(stub));
+            reverseMoved = true;
             reverse_ = IControllerReverseRegistrar(address(stub));
-            resolver_ = IControllerResolver(address(new QRLPublicResolver(registry_, address(stub))));
+            resolver_ = IControllerResolver(address(stubResolver));
         } else if (kind == 5) {
             resolver_ = IControllerResolver(address(new QNSStubWiring(address(fifs), address(reverseRegistrar), bytes32(0))));
-        } else {
-            // Every contract reports no registry, so only the zero-registry check refuses.
+            defaultMoved = true;
+        } else if (kind == 6) {
+            // Every contract reports no registry, so only the registry condition refuses.
             QNSStubWiring noRegistryReverse = new QNSStubWiring(address(0), address(0), bytes32(0));
+            QNSStubWiring noRegistryResolver = new QNSStubWiring(address(0), address(noRegistryReverse), bytes32(0));
+            noRegistryReverse.setDefaultResolver(address(noRegistryResolver));
             registrar_ = IControllerRegistrar(address(new QNSStubWiring(address(0), address(0), qrlNode)));
             reverse_ = IControllerReverseRegistrar(address(noRegistryReverse));
-            resolver_ = IControllerResolver(address(new QNSStubWiring(address(0), address(noRegistryReverse), bytes32(0))));
+            resolver_ = IControllerResolver(address(noRegistryResolver));
+        } else if (kind == 7) {
+            resolver_ = IControllerResolver(address(new QRLPublicResolver(registry_, address(reverseRegistrar))));
+        } else if (kind == 8) {
+            registrar_ = IControllerRegistrar(address(uint512(0xA1)));
+        } else if (kind == 9) {
+            reverse_ = IControllerReverseRegistrar(address(uint512(0xA2)));
+        } else {
+            resolver_ = IControllerResolver(address(uint512(0xA3)));
         }
+        address previousDefault = address(reverseRegistrar.defaultResolver());
+        if (defaultMoved) reverseRegistrar.setDefaultResolver(address(resolver_));
         bytes memory reason = "";
         try new QRLRegistrarController(registrar_, reverse_, resolver_) returns (QRLRegistrarController) {
         } catch (bytes memory caught) {
             reason = caught;
         }
-        if (kind == 4) registry.setSubnodeOwner(reverseNode, ADDR_LABEL, address(reverseRegistrar));
+        if (defaultMoved) reverseRegistrar.setDefaultResolver(previousDefault);
+        if (reverseMoved) registry.setSubnodeOwner(reverseNode, ADDR_LABEL, address(reverseRegistrar));
         return reason;
+    }
+
+    /// Moves the addr.reverse node to the harness (away) or back to the reverse registrar.
+    function ctlMoveAddrReverse(bool away) external {
+        bytes32 reverseNode = keccak256(abi.encodePacked(ROOT_NODE, REVERSE_LABEL));
+        registry.setSubnodeOwner(reverseNode, ADDR_LABEL, away ? address(this) : address(reverseRegistrar));
     }
 
     // ---- a calling contract with an Ownable-style owner() answer ----

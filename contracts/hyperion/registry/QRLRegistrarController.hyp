@@ -22,6 +22,7 @@ interface IControllerResolver {
 /// @dev The part of ReverseRegistrar the controller uses.
 interface IControllerReverseRegistrar {
     function qns() external view returns (IQNSRegistry);
+    function defaultResolver() external view returns (address);
     function controllers(address controller) external view returns (bool);
     function setNameForAddr(
         address addr,
@@ -64,9 +65,10 @@ interface IControllerReverseRegistrar {
 ///   - `primary` needs this contract to be a controller on the
 ///     ReverseRegistrar. That grant is a separate decision of the registrar's
 ///     owner: a controller can write the reverse record of any address, which
-///     is why this contract only ever passes `msg.sender`. Without the grant
-///     `claim(label, true)` reverts before any state changes and the caller
-///     sets the primary name with its own transaction.
+///     is why this contract only ever passes `msg.sender`. `primaryEnabled()`
+///     is true only while the grant holds and the ReverseRegistrar still owns
+///     `addr.reverse`. Otherwise `claim(label, true)` reverts before any state
+///     changes and the caller sets the primary name with its own transaction.
 ///
 /// Not provided: protection against name sniping (a pending claim is visible
 /// before it lands), fees, expiry. A commit and reveal step would live here.
@@ -80,6 +82,8 @@ contract QRLRegistrarController {
     IControllerReverseRegistrar public immutable reverseRegistrar;
     IControllerResolver public immutable resolver;
     bytes32 public immutable baseNode;
+    /// The `addr.reverse` node the reverse registrar must own for primary names.
+    bytes32 private immutable addrReverseNode;
 
     error WiringMismatch();
     error EmptyLabel();
@@ -96,24 +100,35 @@ contract QRLRegistrarController {
         IControllerReverseRegistrar _reverseRegistrar,
         IControllerResolver _resolver
     ) {
+        // An account without code (or the zero address) would revert with empty data.
+        if (
+            address(_registrar).code.length == 0 ||
+            address(_reverseRegistrar).code.length == 0 ||
+            address(_resolver).code.length == 0
+        ) {
+            revert WiringMismatch();
+        }
         IQNSRegistry registry = _registrar.qns();
-        if (address(registry) == address(0)) revert WiringMismatch();
+        if (address(registry).code.length == 0) revert WiringMismatch();
         bytes32 base = _registrar.baseNode();
         // The ".qrl" suffix written into name records is only right under the qrl node.
         bytes32 qrlNode = keccak256(abi.encodePacked(bytes32(0), keccak256(bytes("qrl"))));
         bytes32 reverseNode = keccak256(abi.encodePacked(bytes32(0), keccak256(bytes("reverse"))));
-        bytes32 addrReverseNode = keccak256(abi.encodePacked(reverseNode, keccak256(bytes("addr"))));
+        bytes32 addrReverse = keccak256(abi.encodePacked(reverseNode, keccak256(bytes("addr"))));
         if (
             address(_reverseRegistrar.qns()) != address(registry) ||
             address(_resolver.qns()) != address(registry) ||
             _resolver.trustedReverseRegistrar() != address(_reverseRegistrar) ||
+            // The reverse registrar names the same resolver the controller writes to.
+            _reverseRegistrar.defaultResolver() != address(_resolver) ||
             base != qrlNode ||
             // Both partners must hold their nodes, or every claim would revert.
             registry.owner(base) != address(_registrar) ||
-            registry.owner(addrReverseNode) != address(_reverseRegistrar)
+            registry.owner(addrReverse) != address(_reverseRegistrar)
         ) {
             revert WiringMismatch();
         }
+        addrReverseNode = addrReverse;
         qns = registry;
         registrar = _registrar;
         reverseRegistrar = _reverseRegistrar;
@@ -121,10 +136,15 @@ contract QRLRegistrarController {
         baseNode = base;
     }
 
-    /// @notice True when this contract is a controller on the ReverseRegistrar,
-    ///         so `claim(label, true)` can set the caller's primary name.
+    /// @notice True when `claim(label, true)` can set the caller's primary name:
+    ///         this contract is a controller on the ReverseRegistrar and that
+    ///         ReverseRegistrar still owns `addr.reverse` in the registry. The
+    ///         second part turns false when `addr.reverse` moves to another
+    ///         reverse registrar, where the grant would write nothing.
     function primaryEnabled() public view returns (bool) {
-        return reverseRegistrar.controllers(address(this));
+        return
+            reverseRegistrar.controllers(address(this)) &&
+            qns.owner(addrReverseNode) == address(reverseRegistrar);
     }
 
     /// @notice Claims `label.qrl` for the caller. Reverts when the name is owned.
