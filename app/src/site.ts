@@ -143,7 +143,7 @@ export function resolveSite(id: SiteId, overrides: SiteOverrides = {}): SiteIden
       },
       networkLabels: { "testnet-v3-private": "MyQRLWallet Testnet v3" },
       operator: null,
-      explorerTxBase: "https://zondscan.com/tx/",
+      explorerTxBase: "https://shorscan.com/tx/",
       partnerLine: PARTNER_LINE,
       mainnetLine: MAINNET_LINE,
       heroLine: null,

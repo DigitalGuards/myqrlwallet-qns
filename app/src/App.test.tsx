@@ -78,7 +78,7 @@ describe("registration page", () => {
     expect(
       screen
         .getAllByRole("link")
-        .filter((link) => link.getAttribute("href")?.startsWith("https://zondscan.com/tx/")),
+        .filter((link) => link.getAttribute("href")?.startsWith("https://shorscan.com/tx/")),
     ).toHaveLength(5);
     await screen.findByText("Ready and your primary name");
     expect(screen.queryByRole("button", { name: "Complete name setup" })).toBeNull();

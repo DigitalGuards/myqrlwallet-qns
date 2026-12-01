@@ -84,14 +84,14 @@ describe("a build carries only its own site's identity data", () => {
         "https://myqrlwallet.com/names/",
         "MyQRLWallet Testnet v3",
         "Registration price",
-        "zondscan.com/tx/",
+        "shorscan.com/tx/",
       ])
         expect(text, own).toContain(own);
       for (const other of [
         "dotqrl.com",
         "Operated by DigitalGuards",
         "Free on the test network",
-        "shorscan.com/tx/",
+        "zondscan.com",
         "https://www.theqrl.org/",
       ])
         expect(text, other).not.toContain(other);
