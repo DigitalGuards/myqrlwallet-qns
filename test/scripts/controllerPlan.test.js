@@ -5,6 +5,8 @@ const path = require("node:path");
 const test = require("node:test");
 const { keccak256, utf8ToHex } = require("@theqrl/web3-utils");
 const { loadSdk } = require("../../scripts/lib/sdk");
+const { checkPowers } = require("../../scripts/lib/checkPowers");
+const { governanceMock } = require("./helpers/governanceMock");
 const { parseArguments, planController, runControllerPlan } = require("../../scripts/lib/controllerPlan");
 
 const addr = (byte) => `Q${byte.repeat(64)}`;
@@ -182,9 +184,39 @@ test("the command line plans a record on disk as a dry run without a signer or d
     const lines = [];
     t.mock.method(console, "log", (line) => lines.push(String(line)));
     t.mock.method(require("dotenv"), "config", () => assert.fail("The plan must not load dotenv"));
+    t.mock.method(require("dotenv"), "parse", () => assert.fail("The plan must not read .env"));
     const { main } = require("../../scripts/plan-controller-deploy");
     const plan = await main([]);
     assert.equal(plan.controller, null);
     assert.match(lines.join("\n"), /Dry run: nothing was deployed or sent\./);
     assert.equal(lines.join("\n").includes(SECRET), false);
+});
+
+// The planner's powerCheck entry goes through the real power check.
+test("the printed powerCheck entry makes the power check pass, and only the grant matters", async () => {
+    const sdk = await loadSdk();
+    const run = (fixture) => checkPowers({ ...fixture, log: () => {} });
+    const has = (report, power, kind) => report.violations.some((violation) => violation.power === power && violation.kind === kind);
+    const power = `ReverseRegistrar.controllers(${CONTROLLER})`;
+    const entry = (fixture) => planController(fixture.config, sdk, CONTROLLER).reverseControllers;
+
+    const granted = await governanceMock({ complete: true });
+    granted.state.code[CONTROLLER] = "0x6000";
+    granted.setController("ReverseRegistrar", CONTROLLER, true);
+    granted.config.powerCheck = { reverseControllers: entry(granted) };
+    const ok = await run(granted);
+    assert.deepEqual(ok.violations, []);
+    assert.equal(ok.exitCode, 0);
+
+    const unlisted = await governanceMock({ complete: true });
+    unlisted.state.code[CONTROLLER] = "0x6000";
+    unlisted.setController("ReverseRegistrar", CONTROLLER, true);
+    assert.ok(has(await run(unlisted), power, "UNEXPECTED_HOLDER"));
+
+    const ungranted = await governanceMock({ complete: true });
+    ungranted.state.code[CONTROLLER] = "0x6000";
+    ungranted.setController("ReverseRegistrar", CONTROLLER, true);
+    ungranted.setController("ReverseRegistrar", CONTROLLER, false);
+    ungranted.config.powerCheck = { reverseControllers: entry(ungranted) };
+    assert.ok(has(await run(ungranted), power, "MISSING_CONTROLLER"));
 });

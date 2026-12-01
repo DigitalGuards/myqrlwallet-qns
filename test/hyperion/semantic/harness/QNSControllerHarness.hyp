@@ -12,11 +12,37 @@ import {
     IControllerResolver
 } from "_canonical/registry/QRLRegistrarController.hyp";
 
+/// Test-only registrar with the behavior of the registrar deployed before the
+/// resolver and TTL reset: a claim of an unowned name keeps its registry
+/// resolver and TTL.
+contract QNSLegacyRegistrar {
+    IQNSRegistry public immutable qns;
+    bytes32 public immutable baseNode;
+
+    error NotAvailable(bytes32 label, address currentOwner);
+
+    event Registered(bytes32 indexed label, address indexed owner);
+
+    constructor(IQNSRegistry _qns, bytes32 _baseNode) {
+        qns = _qns;
+        baseNode = _baseNode;
+    }
+
+    function register(bytes32 label, address owner) external {
+        bytes32 subnode = keccak256(abi.encodePacked(baseNode, label));
+        address currentOwner = qns.owner(subnode);
+        if (currentOwner != address(0) && currentOwner != msg.sender) revert NotAvailable(label, currentOwner);
+        qns.setSubnodeOwner(baseNode, label, owner);
+        emit Registered(label, owner);
+    }
+}
+
 /// The shared harness plus a deployed QRLRegistrarController. The base
 /// harness stays unchanged so the existing suites keep their expectations.
 /// The controller starts without the ReverseRegistrar controller grant.
 abstract contract QNSControllerHarness is QNSHarness {
     QRLRegistrarController internal controller;
+    QNSLegacyRegistrar internal legacyRegistrar;
 
     constructor() {
         controller = new QRLRegistrarController(
@@ -81,6 +107,21 @@ abstract contract QNSControllerHarness is QNSHarness {
     /// Transfers a name the actor owns to the controller.
     function ctlTransferTo(uint8 a, bytes32 node) external {
         _act(a, address(registry), abi.encodeCall(registry.setOwner, (node, address(controller))));
+    }
+    /// Moves the qrl node to a QNSLegacyRegistrar and points a second controller
+    /// at it. The harness is a Root controller, so it may reassign `qrl`.
+    function ctlSwitchToLegacy() external {
+        QNSLegacyRegistrar legacy = new QNSLegacyRegistrar(IQNSRegistry(address(registry)), fifs.baseNode());
+        root.setSubnodeOwner(QRL_LABEL, address(legacy));
+        legacyRegistrar = legacy;
+        controller = new QRLRegistrarController(
+            IControllerRegistrar(address(legacy)),
+            IControllerReverseRegistrar(address(reverseRegistrar)),
+            IControllerResolver(address(resolver))
+        );
+    }
+    function ctlLegacyRegister(uint8 a, bytes32 label, address owner_) external {
+        _act(a, address(legacyRegistrar), abi.encodeCall(QNSLegacyRegistrar.register, (label, owner_)));
     }
     /// Constructor refusals: 0 = resolver that does not trust the reverse
     /// registrar, 1 = registrar for another top-level node.

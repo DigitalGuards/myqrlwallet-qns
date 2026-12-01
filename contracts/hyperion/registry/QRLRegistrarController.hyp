@@ -39,7 +39,7 @@ interface IControllerReverseRegistrar {
 /// Invariant per successful `claim(label, primary)`:
 ///   - the name's registry owner is the caller, and this contract is not the
 ///     owner;
-///   - the name's registry resolver is the public resolver;
+///   - the name's registry resolver is the public resolver and its TTL is zero;
 ///   - the public resolver's address record for the name is the caller;
 ///   - the public resolver's name record for the name is `<label>.qrl`, built
 ///     here from the label, so the stored spelling hashes to the name;
@@ -139,9 +139,12 @@ contract QRLRegistrarController {
 
         string memory fullName = string.concat(label, ".qrl");
 
-        // The registrar resets the registry resolver and TTL of an unowned name.
+        // The current registrar resets the registry resolver and TTL of an
+        // unowned name. A registrar from before that change keeps both, so the
+        // controller sets the resolver always and the TTL when it is not zero.
         registrar.register(labelHash, address(this));
         qns.setResolver(node, address(resolver));
+        if (qns.ttl(node) != 0) qns.setTTL(node, 0);
         resolver.clearRecords(node);
         resolver.setAddr(node, msg.sender);
         resolver.setName(node, fullName);

@@ -14,9 +14,9 @@ Nothing in this change is deployed. Nothing in `sdk/` or `app/` uses the control
 1. Checks the label (below).
 2. When `primary` is true, requires the grant described under "Trust" and reverts before any write otherwise.
 3. Requires `QNSRegistry.owner(node) == address(0)` and reverts with `NameNotAvailable(node, currentOwner)` otherwise. This covers a name owned by the caller (the step flow finishes those), a name owned by someone else, and a name owned by the controller itself.
-4. `FIFSQRLRegistrar.register(labelHash, controller)`. The registrar resets the registry resolver and TTL of an unowned name.
-5. `QNSRegistry.setResolver(node, publicResolver)`.
-6. `QRLPublicResolver.clearRecords(node)`. A name returns to unowned when its owner sets the owner to zero, and the records it had on the public resolver stay readable at the current record version. The clear moves the version, as the step flow's clear step does (pull request on branch `feat/clear-earlier-records`, `QNSReRegistration` suite).
+4. `FIFSQRLRegistrar.register(labelHash, controller)`. The registrar source in this repository resets the registry resolver and TTL of an unowned name. The registrar deployed on the test network before that change keeps both.
+5. `QNSRegistry.setResolver(node, publicResolver)`, and `setTTL(node, 0)` when the TTL is not zero. The controller does not depend on the registrar's reset; the `QNSClaimController` suite runs the claim against a registrar that keeps both.
+6. `QRLPublicResolver.clearRecords(node)`. A name returns to unowned when its owner sets the owner to zero, and the records it had on the public resolver stay readable at the current record version. The clear moves the version, as the step flow's clear step does (branch `feat/clear-earlier-records`, `QNSReRegistration` suite). The step flow plans a clear only when it finds leftovers; the controller clears on every claim, which costs one small write on a name that never had records.
 7. `setAddr(node, msg.sender)` and `setName(node, "<label>.qrl")`. The text is built on chain from the label, so the stored spelling always hashes to the node.
 8. `FIFSQRLRegistrar.register(labelHash, msg.sender)`. The controller owns the name at this point, so the registrar takes its transfer path. The event trail ends with `NewOwner` and `Registered` naming the user, as in the step flow.
 9. With `primary`: `ReverseRegistrar.setNameForAddr(msg.sender, msg.sender, publicResolver, "<label>.qrl")`.
