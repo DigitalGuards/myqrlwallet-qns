@@ -4,7 +4,10 @@ import type { PendingClaim } from "./storage";
 export type RecoveryCheck =
   | { status: "pending" | "confirmed" | "replaced" | "not found" }
   // A request with no hash: the account's nonce has not moved since it was sent.
-  | { status: "not sent" }
+  // `open`: the earlier request is still open in the wallet in this page load.
+  | { status: "not sent"; open?: boolean }
+  // A request with no hash: the account's nonce has moved on the chain since it was sent.
+  | { status: "moved" }
   | { status: "mismatched" | "reverted" | "error"; message: string };
 
 export interface RecoveryChecks {
@@ -58,9 +61,28 @@ export function decideRecovery(
   if (result.status === "error") return { ...keep(saved.update, result.message), updates: [] };
   if (result.status === "not sent")
     return {
-      ...keep(saved.update, "Your wallet has not sent this step. You can claim again."),
+      ...keep(
+        saved.update,
+        result.open
+          ? "The earlier request is still open in your wallet. Answer or reject it there first."
+          : "Your wallet has not sent this step. You can claim again.",
+      ),
       updates: [],
     };
+  if (result.status === "moved") {
+    // The wallet most likely sent this step and the hash never reached the page. The name
+    // records decide.
+    if (!records) return { ...keep(saved.update, null, "read"), updates: [] };
+    if (records.status === "error") return { ...keep(saved.update, records.message), updates: [] };
+    if (!records.state.complete[update.step])
+      return {
+        ...keep(
+          saved.update,
+          "Another transaction from this account was mined, and this step is not done. You can send it again.",
+        ),
+        updates: [],
+      };
+  }
   if (result.status === "mismatched")
     return keep({ ...update, status: "mismatched" }, result.message);
   if (result.status === "reverted")
@@ -72,7 +94,12 @@ export function decideRecovery(
       showFinished: false,
     };
 
-  const status = result.status === "not found" ? "pending" : result.status;
+  const status =
+    result.status === "not found"
+      ? "pending"
+      : result.status === "moved"
+        ? "confirmed"
+        : result.status;
   const checkedUpdate: TransactionUpdate = {
     ...update,
     status:

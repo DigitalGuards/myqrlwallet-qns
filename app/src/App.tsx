@@ -33,7 +33,7 @@ import {
   type RpcProvider,
   type TransactionUpdate,
 } from "@qns/sdk";
-import { errorMessage, isRecord } from "./rpc";
+import { errorMessage, isRecord, isWalletAnswer, walletMessage } from "./rpc";
 import { decideRecovery, type RecoveryCheck, type RecoveryRecords } from "./recovery";
 import {
   knownNames,
@@ -286,7 +286,14 @@ export function App({
   // The request id of a pending claim whose wallet request never reached the network.
   const [unsent, setUnsent] = useState<string | number | null>(null);
   // A request the user stopped waiting for is still open in the wallet connection.
-  const [stoppedOpen, setStoppedOpen] = useState(false);
+  const [stoppedOpen, setStoppedOpenState] = useState(false);
+  const stoppedOpenRef = useRef(false);
+  function setStoppedOpen(value: boolean): void {
+    stoppedOpenRef.current = value;
+    setStoppedOpenState(value);
+  }
+  // A transaction request is out in the wallet and unanswered.
+  const requestOut = useRef(false);
   const autoCheck = useRef<string | null>(null);
   const pendingCheck = useRef<{ node: string; requestId: string } | null>(null);
   const [recoveryHash, setRecoveryHash] = useState("");
@@ -566,6 +573,7 @@ export function App({
     )
       return;
     claimLock.current = true;
+    requestOut.current = false;
     const abort = new AbortController();
     operation.current = abort;
     const name = target.name;
@@ -597,18 +605,25 @@ export function App({
     const guarded: RpcProvider = {
       request: (args) => {
         if (args.method !== "qrl_sendTransaction") return walletProvider.request(args);
+        const stopReason = (): Error =>
+          abort.signal.reason instanceof Error ? abort.signal.reason : new StoppedWaitingError();
+        // A claim that was stopped or replaced sends nothing.
+        if (abort.signal.aborted) return Promise.reject(stopReason());
         void recordNonceBaseline(scope, account);
         const call = walletProvider.request(args);
+        requestOut.current = true;
+        const answered = () => {
+          requestOut.current = false;
+        };
+        call.then(answered, answered);
         return new Promise((resolve, reject) => {
           const stop = () => {
-            reject(
-              abort.signal.reason instanceof Error
-                ? abort.signal.reason
-                : new StoppedWaitingError(),
-            );
-            setStoppedOpen(true);
+            reject(stopReason());
+            // Only the user's stop leaves the earlier request open as far as this page cares.
+            const stoppedByUser = abort.signal.reason instanceof StoppedWaitingError;
+            if (stoppedByUser) setStoppedOpen(true);
             const closed = () => {
-              setStoppedOpen(false);
+              if (stoppedByUser) setStoppedOpen(false);
             };
             call.then(closed, closed);
             call.then(
@@ -626,10 +641,10 @@ export function App({
               (error: unknown) => {
                 // Only the wallet's own answer settles the claim. A timeout or a lost
                 // session leaves the saved request for the recovery box.
-                if (!isRecord(error) || typeof error.code !== "number") return;
+                if (!isWalletAnswer(error)) return;
                 if (savedClaim(account)?.attemptId !== attemptId) return;
                 recordSubmission(scope, { step: currentStep, status: "failed" }, makePrimary);
-                claimMessage(scope, errorMessage(error));
+                claimMessage(scope, walletMessage(error));
               },
             );
           };
@@ -650,9 +665,7 @@ export function App({
                 error instanceof Error
                   ? error
                   : Object.assign(new Error(errorMessage(error)), {
-                      ...(isRecord(error) && typeof error.code === "number"
-                        ? { code: error.code }
-                        : {}),
+                      ...(isRecord(error) && isWalletAnswer(error) ? { code: error.code } : {}),
                     }),
               );
             },
@@ -740,24 +753,18 @@ export function App({
   }
   /** A claim with no hash: did the wallet send anything since the request left this page? */
   async function checkUnsent(saved: PendingClaim): Promise<RecoveryCheck> {
-    if (saved.nonceBaseline === undefined)
-      return {
-        status: "error",
-        message:
-          "This page cannot tell whether your wallet sent the step. Check your wallet activity, then discard pending state to claim again.",
-      };
     try {
-      const baseline = BigInt(saved.nonceBaseline);
-      if ((await readNonce(saved.account, "latest")) > baseline) return { status: "replaced" };
+      const baseline = BigInt(saved.nonceBaseline ?? "0x0");
+      if ((await readNonce(saved.account, "latest")) > baseline) return { status: "moved" };
       return (await readNonce(saved.account, "pending")) > baseline
         ? { status: "pending" }
-        : { status: "not sent" };
+        : { status: "not sent", open: stoppedOpenRef.current };
     } catch (error) {
       return { status: "error", message: errorMessage(error) };
     }
   }
   function stopWaiting(): void {
-    operation.current?.abort(new StoppedWaitingError());
+    operation.current?.abort(new StoppedWaitingError(requestOut.current));
   }
   async function continueName(name: string | null, makePrimary: boolean): Promise<void> {
     if (!name || claimLock.current || pending || checkingPending) return;
@@ -850,12 +857,16 @@ export function App({
           rememberName(config, saved.name);
           setRefresh((value) => value + 1);
         }
+        // Without a saved nonce baseline (an extension claim, or one saved before the baseline
+        // existed) the earlier check applies.
         result =
-          saved.update.hash || saved.update.nonce !== undefined
+          saved.update.hash || saved.update.nonce !== undefined || saved.nonceBaseline === undefined
             ? await checkTransaction(saved.update)
             : await checkUnsent(saved);
         if (!current()) return;
-        setUnsent(result.status === "not sent" ? scope.requestId : null);
+        setUnsent(
+          result.status === "not sent" || result.status === "moved" ? scope.requestId : null,
+        );
         decision = decide();
       }
       if (decision.next === "read") {
@@ -1404,13 +1415,20 @@ export function App({
                     outstanding approval in your wallet before retrying.
                   </p>
                   {unsent === claimScope(pending).requestId && !stoppedOpen && (
-                    <button
-                      className="mt-4 w-full"
-                      disabled={checkingPending}
-                      onClick={discardPending}
-                    >
-                      Claim again
-                    </button>
+                    <>
+                      {controller.requestStillOpen(pending.update.requestId) && (
+                        <p className="muted text-sm">
+                          If your wallet still shows the earlier request, reject it there first.
+                        </p>
+                      )}
+                      <button
+                        className="mt-4 w-full"
+                        disabled={checkingPending}
+                        onClick={discardPending}
+                      >
+                        Claim again
+                      </button>
+                    </>
                   )}
                   <button
                     className="text-button mt-4"

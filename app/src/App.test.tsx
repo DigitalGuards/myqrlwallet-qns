@@ -466,7 +466,7 @@ describe("pending claim recovery", () => {
       expect(screen.queryByText(/Old network read failed/)).toBeNull();
       fireEvent.click(screen.getByRole("button", { name: "Re-check name state" }));
       await screen.findByText(
-        "This page cannot tell whether your wallet sent the step. Check your wallet activity, then discard pending state to claim again.",
+        "Confirmation is still pending. Re-check name state or discard pending state to continue.",
       );
       expect(readPendingClaim(config, ACCOUNT)).toMatchObject(saved);
       fireEvent.click(screen.getByRole("button", { name: "Discard pending state" }));

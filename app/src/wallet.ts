@@ -15,7 +15,7 @@ import {
   type NetworkConfig,
   type RpcProvider,
 } from "@qns/sdk";
-import { errorMessage, isRecord } from "./rpc";
+import { errorMessage, isRecord, isWalletAnswer } from "./rpc";
 import {
   createExtensionSession,
   type ExtensionSession,
@@ -240,9 +240,12 @@ export interface WalletState {
 
 /** The user stopped waiting for a wallet request. */
 export class StoppedWaitingError extends Error {
-  constructor() {
+  /** `requested` is true when a transaction request is already out in the wallet. */
+  constructor(requested = true) {
     super(
-      "Stopped waiting for your wallet. If you approved the request there, press Re-check name state.",
+      requested
+        ? "Stopped waiting for your wallet. If you approved the request there, press Re-check name state."
+        : "Stopped waiting for your wallet. You can start the claim again.",
     );
     this.name = "StoppedWaitingError";
   }
@@ -420,7 +423,9 @@ export class WalletController {
   private relaySubscriptions: (() => void)[] = [];
   private generation = 0;
   private expectedLateResponse: string | number | undefined;
-  private heldLate: { id: string | number; value: Record<string, unknown> } | null = null;
+  // Answers to transaction requests that came before the page named their claim, by id.
+  private heldLate = new Map<string | number, Record<string, unknown>>();
+  private genesisRead: Promise<void> | null = null;
   private authorizing: Promise<void> | null = null;
   private mode: "extension" | "relay" | null = null;
   private readonly storageKey: string;
@@ -436,18 +441,23 @@ export class WalletController {
   expectLateResponse(id: string | number | undefined): void {
     this.expectedLateResponse = id;
     // An answer can arrive before the page has restored the claim it belongs to.
-    const held = this.heldLate;
-    if (held && id !== undefined && held.id === id) {
-      this.heldLate = null;
-      this.applyLate(held.id, held.value);
+    if (id === undefined) return;
+    const held = this.heldLate.get(id);
+    if (held) {
+      this.heldLate.delete(id);
+      this.applyLate(id, held);
     }
+  }
+  /** Whether the library still lists this transaction request as unanswered. */
+  requestStillOpen(id: string | number | undefined): boolean {
+    return id !== undefined && inflightSendIds(`${this.storageKey}:session`).includes(String(id));
   }
   private applyLate(id: string | number, value: Record<string, unknown>): void {
     if (typeof value.result === "string" && /^0x[0-9a-fA-F]{64}$/.test(value.result)) {
       this.update({ lateTransaction: { id, hash: value.result, rejected: false } });
     } else if (isRecord(value.error) && value.error.code === 4001) {
       this.update({ lateTransaction: { id, hash: null, rejected: true } });
-    } else if (isRecord(value.error)) {
+    } else if (isRecord(value.error) && isWalletAnswer(value.error)) {
       const message =
         typeof value.error.message === "string" && value.error.message
           ? value.error.message
@@ -495,7 +505,7 @@ export class WalletController {
     approvals.reset();
     this.generation++;
     this.expectedLateResponse = undefined;
-    this.heldLate = null;
+    this.heldLate.clear();
     this.mode = null;
     this.authorizing = null;
     this.dropProof();
@@ -575,7 +585,10 @@ export class WalletController {
         // require explicit transaction lookup or name-state recovery.
         if (id !== this.expectedLateResponse) {
           // Kept until the page names the claim this answer belongs to.
-          this.heldLate = { id, value };
+          this.heldLate.set(id, value);
+          // A page holds a few answers at most.
+          const oldest = this.heldLate.keys().next();
+          if (this.heldLate.size > 8 && !oldest.done) this.heldLate.delete(oldest.value);
           return;
         }
         this.applyLate(id, value);
@@ -742,6 +755,7 @@ export class WalletController {
   /** Forgets the remembered check: a disconnect, a new pairing, another account or chain. */
   private dropProof(): void {
     this.proof = null;
+    this.genesisRead = null;
     if (this.genesisCheck) {
       this.genesisCheck = null;
       this.update({ checking: false });
@@ -780,11 +794,23 @@ export class WalletController {
     const binding = this.binding();
     if (!binding) return assertGenesis(wallet, config);
     if (!this.genesisCheck) {
-      const read = assertGenesis(wallet, config).then(() => {
-        const now = this.binding();
-        if (now && sameProof(now, binding)) this.storeProof(binding);
-      });
-      read.catch(() => undefined);
+      // A read that is still in flight serves every later check, so a wallet that stays silent
+      // is asked once.
+      let read = this.genesisRead;
+      if (!read) {
+        const started: Promise<void> = assertGenesis(wallet, config).then(() => {
+          const now = this.binding();
+          if (now && sameProof(now, binding)) this.storeProof(binding);
+        });
+        const done = () => {
+          if (this.genesisRead === started) this.genesisRead = null;
+        };
+        started.then(done, () => {
+          done();
+        });
+        this.genesisRead = started;
+        read = started;
+      }
       const check = Promise.race([
         read,
         new Promise<never>((_, reject) => {
@@ -814,18 +840,22 @@ export class WalletController {
     const shared = this.genesisCheck;
     if (!signal) return shared;
     signal.throwIfAborted();
-    await Promise.race([
-      shared,
-      new Promise<never>((_, reject) => {
-        signal.addEventListener(
-          "abort",
-          () => {
-            reject(signal.reason instanceof Error ? signal.reason : new Error("Stopped waiting"));
-          },
-          { once: true },
-        );
-      }),
-    ]);
+    await new Promise<void>((resolve, reject) => {
+      const onAbort = () => {
+        reject(signal.reason instanceof Error ? signal.reason : new Error("Stopped waiting"));
+      };
+      signal.addEventListener("abort", onAbort, { once: true });
+      shared.then(
+        () => {
+          signal.removeEventListener("abort", onAbort);
+          resolve();
+        },
+        (error: unknown) => {
+          signal.removeEventListener("abort", onAbort);
+          reject(error instanceof Error ? error : new Error("The check failed"));
+        },
+      );
+    });
   }
   /**
    * The page's own check of the wallet's network. Extension wallets are read as before. A relay

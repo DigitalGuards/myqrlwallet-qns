@@ -225,12 +225,72 @@ describe("stopped and failing requests", () => {
     const net = await stopped();
     await screen.findByRole("button", { name: "Re-check name state" });
     fireEvent.click(screen.getByRole("button", { name: "Re-check name state" }));
-    await screen.findByText("Your wallet has not sent this step. You can claim again.");
+    await screen.findByText(
+      "The earlier request is still open in your wallet. Answer or reject it there first.",
+    );
     expect(screen.queryByRole("button", { name: "Claim again" })).toBeNull();
     await act(async () => {
       net.gate?.resolve(Promise.reject(Object.assign(new Error("No"), { code: 4001 })));
       await Promise.resolve();
     });
+  });
+
+  it("settles a stopped request on the wallet's refusal for missing funds", async () => {
+    const net = await stopped();
+    act(() => {
+      net.gate?.resolve({
+        throwThis: { code: -32000, message: "Insufficient funds for the network fee" },
+      });
+    });
+    await waitFor(() => {
+      expect(readPendingClaim(config, ACCOUNT)).toBeNull();
+    });
+    expect(screen.getByText("Insufficient funds for the network fee")).toBeDefined();
+  });
+
+  it("leaves the saved request when the library ends a stopped request with a text code", async () => {
+    const net = await stopped();
+    await act(async () => {
+      net.gate?.resolve({ throwThis: { code: "response_lost", message: "Answer lost" } });
+      await Promise.resolve();
+    });
+    expect(readPendingClaim(config, ACCOUNT)).not.toBeNull();
+  });
+
+  it("offers Claim again after an account switch aborted a request that no stop left open", async () => {
+    const net = new Net();
+    net.gate = deferred<unknown>();
+    await mount(net);
+    await search();
+    fireEvent.click(claimButton());
+    await screen.findByText("Approve in your wallet now", { selector: "dd" });
+    await waitFor(() => {
+      expect(readPendingClaim(config, ACCOUNT)?.nonceBaseline).toBe("0x0");
+    });
+    act(() => {
+      net.emit("accountsChanged", [`Q${"b".repeat(128)}`]);
+    });
+    await waitFor(() => {
+      expect(screen.queryByText("Claim in progress...")).toBeNull();
+    });
+    act(() => {
+      net.emit("accountsChanged", [ACCOUNT]);
+    });
+    await screen.findByText(/Check the pending transaction for alice.qrl/);
+    fireEvent.click(screen.getByRole("button", { name: "Re-check name state" }));
+    await screen.findByRole("button", { name: "Claim again" });
+  });
+
+  it("says the check was stopped when no request was out yet", async () => {
+    const net = new Net();
+    net.present = false;
+    net.muteGenesis = true;
+    await mount(net);
+    await search();
+    fireEvent.click(claimButton());
+    fireEvent.click(await screen.findByRole("button", { name: "Stop waiting" }));
+    await screen.findAllByText("Stopped waiting for your wallet. You can start the claim again.");
+    expect(screen.queryByText(/Re-check name state/)).toBeNull();
   });
 
   it("reads a decline that arrives as a plain object", async () => {
@@ -352,6 +412,43 @@ describe("a request that was open when the page reloaded", () => {
     expect(screen.queryByText(/Check the pending transaction/)).toBeNull();
   });
 
+  it("keeps the claim when the answer carries no wallet code", async () => {
+    saveOpen();
+    const net = await reopen();
+    act(() => {
+      net.emit("late_response", {
+        id: "abc-5",
+        method: "qrl_sendTransaction",
+        error: { code: "relay_error", message: "Relay dropped the request" },
+      });
+    });
+    await Promise.resolve();
+    expect(readPendingClaim(config, ACCOUNT)).not.toBeNull();
+    expect(screen.queryByText("Relay dropped the request")).toBeNull();
+  });
+
+  it("shows Claim again with the earlier-request sentence while the library still lists the request", async () => {
+    saveOpen({ nonceBaseline: "0x0" });
+    localStorage.setItem(
+      `qns:wallet:${config.chainId}:${config.contracts.QNSRegistry}:session:inflight`,
+      JSON.stringify([{ id: "abc-5", method: "qrl_sendTransaction", ts: Date.now() }]),
+    );
+    await reopen();
+    fireEvent.click(screen.getByRole("button", { name: "Re-check name state" }));
+    await screen.findByRole("button", { name: "Claim again" });
+    expect(
+      screen.getByText("If your wallet still shows the earlier request, reject it there first."),
+    ).toBeDefined();
+  });
+
+  it("shows Claim again without the sentence when the library no longer lists the request", async () => {
+    saveOpen({ nonceBaseline: "0x0" });
+    await reopen();
+    fireEvent.click(screen.getByRole("button", { name: "Re-check name state" }));
+    await screen.findByRole("button", { name: "Claim again" });
+    expect(screen.queryByText(/earlier request, reject it there first/)).toBeNull();
+  });
+
   it("settles on a late error with the wallet's own words", async () => {
     saveOpen();
     const net = await reopen();
@@ -409,24 +506,39 @@ describe("a request that was open when the page reloaded", () => {
     });
   });
 
-  it("goes on from the name records when the nonce has moved", async () => {
+  it("finishes without a warning when the nonce moved and the step's result is on chain", async () => {
     saveOpen({ nonceBaseline: "0x0" });
     const net = new Net();
     net.confirmedNonce = 1n;
+    net.seed("alice", ACCOUNT);
     await reopen(net);
     fireEvent.click(screen.getByRole("button", { name: "Re-check name state" }));
     await waitFor(() => {
       expect(readPendingClaim(config, ACCOUNT)).toBeNull();
     });
     expect(screen.queryByRole("button", { name: "Claim again" })).toBeNull();
+    expect(screen.queryByText(/replaced|cancelled|Another transaction/)).toBeNull();
   });
 
-  it("explains a request that left no baseline and does not wait for ever", async () => {
+  it("says in neutral words that the step can be sent again when the nonce moved and the result is missing", async () => {
+    saveOpen({ nonceBaseline: "0x0" });
+    const net = new Net();
+    net.confirmedNonce = 1n;
+    await reopen(net);
+    fireEvent.click(screen.getByRole("button", { name: "Re-check name state" }));
+    await screen.findByText(
+      "Another transaction from this account was mined, and this step is not done. You can send it again.",
+    );
+    expect(screen.getByRole("button", { name: "Claim again" })).toBeDefined();
+    expect(screen.queryByText(/replaced or cancelled/)).toBeNull();
+  });
+
+  it("keeps the earlier check for a request without a baseline", async () => {
     saveOpen();
     await reopen();
     fireEvent.click(screen.getByRole("button", { name: "Re-check name state" }));
     await screen.findByText(
-      "This page cannot tell whether your wallet sent the step. Check your wallet activity, then discard pending state to claim again.",
+      "Confirmation is still pending. Re-check name state or discard pending state to continue.",
     );
     fireEvent.click(screen.getByRole("button", { name: "Discard pending state" }));
     await waitFor(() => {

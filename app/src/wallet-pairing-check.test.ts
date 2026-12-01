@@ -192,3 +192,61 @@ describe("the pairing check", () => {
     expect(await caught).toEqual(new Error("stopped"));
   });
 });
+
+describe("answers that arrive before the claim is restored", () => {
+  const HASH = `0x${"c".repeat(64)}`;
+  it("holds transaction answers by request id and ignores other methods", async () => {
+    const { relay, controller } = await paired();
+    relay.emit("late_response", { id: "a-1", method: "qrl_sendTransaction", result: HASH });
+    relay.emit("late_response", { id: "a-2", method: "qrl_accounts", result: [ACCOUNT] });
+    relay.emit("late_response", { id: "a-3", method: "qrl_sendTransaction", result: HASH });
+    controller.expectLateResponse("a-1");
+    expect(controller.getSnapshot().lateTransaction).toMatchObject({ id: "a-1", hash: HASH });
+  });
+
+  it("settles only on an answer that carries a wallet code", async () => {
+    const { relay, controller } = await paired();
+    relay.emit("late_response", {
+      id: "b-1",
+      method: "qrl_sendTransaction",
+      error: { code: "response_lost", message: "lost" },
+    });
+    controller.expectLateResponse("b-1");
+    expect(controller.getSnapshot().lateTransaction).toBeNull();
+    relay.emit("late_response", {
+      id: "b-2",
+      method: "qrl_sendTransaction",
+      error: { code: -32000, message: "Insufficient funds" },
+    });
+    controller.expectLateResponse("b-2");
+    expect(controller.getSnapshot().lateTransaction).toMatchObject({
+      id: "b-2",
+      error: "Insufficient funds",
+    });
+  });
+});
+
+describe("waiting for the pairing check", () => {
+  it("leaves no listener on the claim's signal and keeps one read in flight", async () => {
+    vi.useFakeTimers();
+    const sleeping = new Wallet();
+    sleeping.mute = true;
+    sleeping.present = false;
+    const { relay, controller } = await paired(sleeping);
+    const abort = new AbortController();
+    const add = vi.spyOn(abort.signal, "addEventListener");
+    const remove = vi.spyOn(abort.signal, "removeEventListener");
+    // Five steps, each asking the check twice, each after the earlier deadline.
+    for (let step = 0; step < 5; step++) {
+      for (let call = 0; call < 2; call++) {
+        const result = controller.verifyWalletGenesis(relay, abort.signal);
+        const caught = result.catch((error: unknown) => error);
+        await vi.advanceTimersByTimeAsync(GENESIS_DEADLINE_MS + 1);
+        expect(await caught).toBeInstanceOf(WalletUnansweredError);
+      }
+    }
+    expect(relay.reads).toBe(1);
+    expect(add.mock.calls.length).toBe(remove.mock.calls.length);
+    expect(add.mock.calls.length).toBeGreaterThan(0);
+  });
+});
