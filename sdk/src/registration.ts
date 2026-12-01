@@ -534,7 +534,10 @@ export async function waitForReceipt(
     // The nonce check only tells a replaced transaction from a pending one, so every third
     // poll is enough. The first poll always runs it.
     if (expected?.nonce !== undefined && polls++ % NONCE_POLL_EVERY === 0) {
-      const chain = quantity(await options.provider.request({ method: "qrl_chainId" }));
+      // Read again, so a changed network ends the wait within a few polls.
+      const chain = quantity(
+        await options.provider.request({ method: "qrl_chainId", fresh: true }),
+      );
       if (chain !== quantity(expected.chainId))
         throw new Error("Network changed while waiting for confirmation");
       const confirmed = quantity(
@@ -574,7 +577,8 @@ export async function waitForReceipt(
  */
 async function assertSigner(options: RegistrationOptions): Promise<string> {
   options.signal?.throwIfAborted();
-  await assertNetwork(options.provider, options.config);
+  // The claim path asks the page's node again, whatever the transport kept.
+  await assertNetwork(options.provider, options.config, true);
   await assertChainId(options.wallet, options.config);
   await (options.checkWalletGenesis ?? assertGenesis)(
     options.wallet,

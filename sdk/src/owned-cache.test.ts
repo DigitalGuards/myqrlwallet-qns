@@ -440,3 +440,15 @@ describe("a scan kept across a reload", () => {
     expect(seen.length).toBeGreaterThan(1);
   });
 });
+
+describe("a saved scan dated in the future", () => {
+  it("is refused, so a clock set back cannot keep it fresh", async () => {
+    const chain = new RangedChain();
+    const first = new OwnedLogCache();
+    await list(chain, first);
+    const text = first.serialize();
+    const future = JSON.stringify({ ...JSON.parse(text ?? "{}"), fullAt: Date.now() + 60_000 });
+    expect(new OwnedLogCache().restore(future)).toBe(false);
+    expect(new OwnedLogCache().restore(text)).toBe(true);
+  });
+});

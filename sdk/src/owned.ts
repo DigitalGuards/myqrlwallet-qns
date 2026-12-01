@@ -145,6 +145,8 @@ export class OwnedLogCache {
         typeof value.key !== "string" ||
         typeof value.fullAt !== "number" ||
         !Number.isFinite(value.fullAt) ||
+        // A scan dated later than now (a clock set back) would count as fresh for too long.
+        value.fullAt > Date.now() ||
         typeof value.scanned !== "string" ||
         !/^\d+$/.test(value.scanned) ||
         !Array.isArray(value.logs) ||

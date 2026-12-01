@@ -192,8 +192,8 @@ it("D claim with 60 s blocks", async () => {
   expect(/alice.qrl is ready/.test(document.body.textContent ?? "")).toBe(true);
   // Four steps here (no primary name); a fifth costs about a quarter more of the claim phase.
   const claim = total("D-claim");
-  expect(claim).toBeLessThanOrEqual(220);
-  expect(total("D0") + Math.ceil((claim * 5) / 4)).toBeLessThanOrEqual(400);
+  expect(claim).toBeLessThanOrEqual(300);
+  expect(total("D0") + Math.ceil((claim * 5) / 4)).toBeLessThanOrEqual(560);
   expect(maxInflight).toBeLessThanOrEqual(2);
 });
 

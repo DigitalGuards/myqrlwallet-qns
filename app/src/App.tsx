@@ -407,41 +407,73 @@ export function App({
   // minutes, while the user stays on that name.
   const latestRecover = useRef(recoverPending);
   latestRecover.current = recoverPending;
-  const probing = useRef(false);
   const watchedHash = pending?.update.hash;
+  const watchedTracked = pending?.trackedHash;
   const watchedStatus = pending?.update.status;
   useEffect(() => {
-    if (!watchedHash || (watchedStatus !== "unconfirmed" && watchedStatus !== "pending")) return;
+    if (
+      (!watchedHash && !watchedTracked) ||
+      (watchedStatus !== "unconfirmed" && watchedStatus !== "pending")
+    )
+      return;
     const started = Date.now();
+    // This run's own flags: a probe that outlives the run does nothing.
+    let alive = true;
+    let probing = false;
+    const first = pendingRef.current;
+    if (!first) return;
+    const firstScope = claimScope(first);
+    /** Still the same claim, the user still on its name, and nothing else running. */
+    const stillWatching = (): PendingClaim | null => {
+      const now = pendingRef.current;
+      if (!alive || !now || claimLock.current || pendingCheck.current) return null;
+      if (!sameClaimRequest(claimScope(now), firstScope)) return null;
+      if (now.update.hash !== first.update.hash || now.trackedHash !== first.trackedHash)
+        return null;
+      const { node } = getSelection();
+      return node === null || node === firstScope.node ? now : null;
+    };
     const timer = setInterval(() => {
       if (Date.now() - started > 5 * 60_000) {
         clearInterval(timer);
         return;
       }
-      const watched = pendingRef.current;
-      if (!watched || claimLock.current || pendingCheck.current) return;
-      const { node } = getSelection();
-      if (node !== null && node !== claimScope(watched).node) return;
-      // One cheap look at the transaction. The name and its records are read only when it
-      // has left the pending state, so a long wait costs two requests a round.
-      if (probing.current) return;
-      probing.current = true;
-      void checkRegistrationTransaction(watched.name, watched.account, watched.update, {
-        config,
-        provider,
-      })
-        .then(
-          (outcome) => (outcome === "pending" ? undefined : latestRecover.current(false, true)),
-          () => latestRecover.current(false, true),
-        )
+      const watched = stillWatching();
+      if (!watched || probing) return;
+      probing = true;
+      // One cheap look at each recorded hash. The name and its records are read only when one
+      // of them has left the pending state, so a long wait costs two requests a round.
+      const context = { config, provider };
+      const looks: Promise<string>[] = [];
+      if (watched.update.hash)
+        looks.push(
+          checkRegistrationTransaction(watched.name, watched.account, watched.update, context),
+        );
+      if (watched.trackedHash && watched.trackedHash !== watched.update.hash)
+        looks.push(
+          checkRegistrationTransaction(
+            watched.name,
+            watched.account,
+            { step: watched.update.step, status: "unconfirmed", hash: watched.trackedHash },
+            context,
+          ),
+        );
+      const recover = () => {
+        if (stillWatching()) void latestRecover.current(false, true);
+      };
+      void Promise.all(looks)
+        .then((outcomes) => {
+          if (outcomes.some((outcome) => outcome !== "pending")) recover();
+        }, recover)
         .finally(() => {
-          probing.current = false;
+          probing = false;
         });
     }, RECHECK_INTERVAL_MS);
     return () => {
+      alive = false;
       clearInterval(timer);
     };
-  }, [watchedHash, watchedStatus, config, provider]);
+  }, [watchedHash, watchedTracked, watchedStatus, config, provider]);
   // A claim that has no hash and a saved nonce is re-checked once by itself, after a reload and
   // after a wallet error, so the user lands on the way forward without a tap.
   const autoRecheck = useRef<string | null>(null);
