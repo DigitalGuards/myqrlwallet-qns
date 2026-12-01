@@ -104,6 +104,8 @@ export async function assertDeployment(context: RegistrationContext): Promise<vo
     if (decodeAddress(await call(provider, address, "qns()")) !== registry)
       throw new Error("QNS registry wiring mismatch");
   }
+  // A record that lists a controller must list a working one: a wrong or missing controller
+  // fails the whole site, the five steps included, so a broken record is loud.
   const controller = controllerAddress(config);
   if (controller !== null) {
     const code = await provider.request({ method: "qrl_getCode", params: [controller, "latest"] });
@@ -507,6 +509,12 @@ export async function checkRegistrationTransaction(
   context: RegistrationContext,
 ): Promise<"confirmed" | "pending" | "replaced"> {
   await assertNetwork(context.provider, context.config);
+  // A saved claim of a record that no longer lists the controller has no transaction to
+  // compare. The name records decide.
+  if (update.step === "claim" && controllerAddress(context.config) === null) {
+    const state = await readRegistrationState(input, account, context);
+    return isStepComplete(state, "claim") ? "confirmed" : "replaced";
+  }
   if (update.hash) {
     try {
       await waitForReceipt(update.hash, {
@@ -945,9 +953,17 @@ export async function registerName(input: string, options: RegistrationOptions):
     if ((step === "claim" ? state.controller != null : state.required[step]) !== required)
       throw changed();
     if ((await requiresWrite(step)) !== required) throw changed();
-    // The controller sets the primary name in the same transaction when it can.
-    const claimPrimary =
-      step === "claim" && options.primary && state.controller?.primaryEnabled === true;
+    // The plan decides whether the claim carries the primary flag: it does when the primary
+    // name was wanted and the plan has no separate primary step. The grant must still be what
+    // the plan assumed, or the claim would send the wrong flag or leave the plan short.
+    const planCarriesPrimary = options.primary && !plan.some((entry) => entry.step === "primary");
+    if (
+      step === "claim" &&
+      options.primary &&
+      state.controller?.primaryEnabled !== planCarriesPrimary
+    )
+      throw changed();
+    const claimPrimary = step === "claim" && planCarriesPrimary;
     if (!required) {
       if (!isStepComplete(state, step)) throw new IncompleteRegistrationError();
       options.onUpdate({ step, status: "skipped" });

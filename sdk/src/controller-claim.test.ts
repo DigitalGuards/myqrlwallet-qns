@@ -6,11 +6,13 @@ import type { NetworkConfig } from "./config.js";
 import { isDeployed, parseNetworkConfig } from "./config.js";
 import {
   assertDeployment,
+  checkRegistrationTransaction,
   claimCallData,
   controllerAcceptsLabel,
   isStepComplete,
   readRegistrationState,
   registerName,
+  registrationName,
   registrationPlan,
   registrationTransaction,
   type RegistrationOptions,
@@ -330,5 +332,84 @@ describe("running the one-step claim", () => {
     await registerName("alice", { ...optionsFor(chain, false, updates), config });
     expect(chain.sent).toHaveLength(4);
     expect(updates.every((update) => update.step !== "claim")).toBe(true);
+  });
+});
+
+describe("the grant changes between the plan and the send", () => {
+  /** Flips the grant right after the plan's own read of primaryEnabled(). */
+  const flipping = (chain: MockChain) => {
+    let reads = 0;
+    return {
+      request: (args: { method: string; params?: unknown[] }) => {
+        const result = chain.request(args);
+        const data = JSON.stringify(args.params ?? []);
+        if (
+          args.method === "qrl_call" &&
+          data.includes(selector("primaryEnabled()")) &&
+          ++reads === 1
+        )
+          chain.primaryGrant = !chain.primaryGrant;
+        return result;
+      },
+    };
+  };
+
+  it("sends nothing when the grant is revoked after the plan was made", async () => {
+    const chain = new MockChain();
+    chain.primaryGrant = true;
+    const updates: TransactionUpdate[] = [];
+    const options = optionsFor(chain, true, updates);
+    await expect(registerName("alice", { ...options, provider: flipping(chain) })).rejects.toThrow(
+      "Name records changed",
+    );
+    expect(chain.sent).toHaveLength(0);
+    expect(updates.every((update) => update.status !== "approval")).toBe(true);
+    // A new search gives the plan that fits the chain now.
+    const plan = registrationPlan(
+      await readRegistrationState("alice", ACCOUNT, { config: controllerConfig, provider: chain }),
+      true,
+    );
+    expect(plan.map((entry) => entry.step)).toEqual(["claim", "primary"]);
+  });
+
+  it("sends nothing when the grant is added after the plan was made", async () => {
+    const chain = new MockChain();
+    chain.primaryGrant = false;
+    await expect(
+      registerName("alice", { ...optionsFor(chain, true), provider: flipping(chain) }),
+    ).rejects.toThrow("Name records changed");
+    expect(chain.sent).toHaveLength(0);
+    const plan = registrationPlan(
+      await readRegistrationState("alice", ACCOUNT, { config: controllerConfig, provider: chain }),
+      true,
+    );
+    expect(plan.map((entry) => entry.step)).toEqual(["claim"]);
+  });
+
+  it("does not look at the grant when no primary name was asked for", async () => {
+    const chain = new MockChain();
+    chain.primaryGrant = true;
+    await registerName("alice", { ...optionsFor(chain, false), provider: flipping(chain) });
+    expect(chain.sent).toHaveLength(1);
+    expect(chain.sent[0]?.data).toBe(claimCallData("alice", false));
+  });
+});
+
+describe("a saved claim after the record stopped listing the controller", () => {
+  it("is decided from the name records, with no transaction check", async () => {
+    const chain = new MockChain();
+    const saved: TransactionUpdate = {
+      step: "claim",
+      status: "unconfirmed",
+      hash: `0x${"9".repeat(64)}`,
+    };
+    const context = { config, provider: chain };
+    expect(await checkRegistrationTransaction("alice", ACCOUNT, saved, context)).toBe("replaced");
+    expect(chain.calls.some((call) => call.method === "qrl_getTransactionByHash")).toBe(false);
+    chain.seed("alice", ACCOUNT);
+    chain.resolvers.set(registrationName("alice").node, config.contracts.QRLPublicResolver ?? "");
+    chain.addresses.set(registrationName("alice").node, ACCOUNT);
+    chain.spellings.set(registrationName("alice").node, "alice.qrl");
+    expect(await checkRegistrationTransaction("alice", ACCOUNT, saved, context)).toBe("confirmed");
   });
 });

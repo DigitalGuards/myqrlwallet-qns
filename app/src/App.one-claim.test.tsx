@@ -41,14 +41,19 @@ async function search(value = "alice") {
   fireEvent.click(screen.getByRole("button", { name: "Search" }));
   await screen.findByText("Available", { selector: "dd" });
 }
-const approvalsRow = () => screen.getByText("Wallet approvals").parentElement?.textContent ?? "";
+/** The number in the "Wallet approvals" row. */
+const approvalCount = (): number => {
+  const text = screen.getByText("Wallet approvals").parentElement?.textContent ?? "";
+  const match = /^Wallet approvals(\d+) remaining$/.exec(text);
+  if (!match) throw new Error(`Unexpected approvals row: ${text}`);
+  return Number(match[1]);
+};
 
 describe("the one-transaction claim on the page", () => {
   it("shows one step and one approval, and claims with one transaction", async () => {
     const { chain } = await renderConnected();
     await search();
-    expect(approvalsRow()).toContain("1");
-    expect(approvalsRow()).toContain("remaining");
+    expect(approvalCount()).toBe(1);
     expect(screen.getByText("Set up alice.qrl: 1 wallet approval remaining.")).toBeDefined();
     expect(screen.getAllByText(/^Step \d of 1$/).length).toBeGreaterThan(0);
     expect(screen.queryByText("Choose where records live")).toBeNull();
@@ -64,7 +69,7 @@ describe("the one-transaction claim on the page", () => {
     const { chain } = await renderConnected();
     await search();
     fireEvent.click(screen.getByLabelText("Use as my primary name"));
-    expect(approvalsRow()).toContain("1");
+    expect(approvalCount()).toBe(1);
     fireEvent.click(screen.getByRole("button", { name: "Claim name" }));
     await screen.findByText(
       "alice.qrl is ready. It resolves to your address and is your primary name.",
@@ -79,7 +84,7 @@ describe("the one-transaction claim on the page", () => {
     await renderConnected(controllerConfig, chain);
     await search();
     fireEvent.click(screen.getByLabelText("Use as my primary name"));
-    expect(approvalsRow()).toContain("2");
+    expect(approvalCount()).toBe(2);
     fireEvent.click(screen.getByRole("button", { name: "Claim name" }));
     await screen.findByText(
       "alice.qrl is ready. It resolves to your address and is your primary name.",
@@ -92,7 +97,7 @@ describe("the one-transaction claim on the page", () => {
     const { chain } = await renderConnected(plainConfig);
     await search();
     fireEvent.click(screen.getByLabelText("Use as my primary name"));
-    expect(approvalsRow()).toContain("5");
+    expect(approvalCount()).toBe(5);
     expect(screen.getByText("Set up alice.qrl: 5 wallet approvals remaining.")).toBeDefined();
     fireEvent.click(screen.getByRole("button", { name: "Claim name" }));
     await screen.findByText(
@@ -108,14 +113,14 @@ describe("the one-transaction claim on the page", () => {
     fireEvent.change(screen.getByLabelText("Name"), { target: { value: "alice" } });
     fireEvent.click(screen.getByRole("button", { name: "Search" }));
     await screen.findByText("Owned by you", { selector: "dd" });
-    expect(approvalsRow()).toContain("3");
+    expect(approvalCount()).toBe(3);
     expect(screen.queryByText(/Registrar controller/)).toBeNull();
   });
 
   it("falls back to the steps for a label the controller refuses", async () => {
     await renderConnected();
     await search("a".repeat(64));
-    expect(approvalsRow()).toContain("4");
+    expect(approvalCount()).toBe(4);
   });
 
   it("leaves nothing and allows another try when the claim reverts", async () => {
@@ -187,9 +192,8 @@ describe("the one request that was open when the page reloaded", () => {
     net.receiptPending = true;
     saveOpen();
     await reopen(net);
-    await screen
-      .findByText("Your wallet has not sent this step. You can claim again.")
-      .catch(() => undefined);
+    // The wallet's request is open: the saved claim waits in its box.
+    await screen.findByText(/Check the pending transaction for alice.qrl/);
     act(() => {
       net.emit("late_response", { id: "abc-5", method: "qrl_sendTransaction", result: hash });
     });
