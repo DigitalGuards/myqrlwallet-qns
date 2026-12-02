@@ -89,7 +89,7 @@ function claimScope(claim: PendingClaim): ClaimScope {
   };
 }
 
-/** A plan whose first step is the one-transaction claim. */
+/** A plan that has the one-transaction claim as a step. */
 function ranClaim(plan: RegistrationPlan): boolean {
   return plan.some((entry) => entry.step === "claim");
 }

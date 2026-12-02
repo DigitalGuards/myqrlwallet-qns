@@ -1,12 +1,13 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { claimCallData, type NetworkConfig } from "@qns/sdk";
+import { claimCallData, registrationName, type NetworkConfig } from "@qns/sdk";
 import {
   ACCOUNT,
   config as plainConfig,
   controllerConfig,
   CONTROLLER,
   MockChain,
+  OTHER,
 } from "../../sdk/src/__tests__/mockProvider";
 import { TestWallet } from "./__tests__/mockWallet";
 import { App } from "./App";
@@ -227,7 +228,7 @@ describe("the one request that was open when the page reloaded", () => {
     await waitFor(() => {
       expect(readPendingClaim(controllerConfig, ACCOUNT)).toBeNull();
     });
-    // The recovered claim is one confirmed step with its link, not five that were skipped.
+    // The recovered claim is one confirmed step with its link.
     await waitFor(() => {
       expect(stepList()).toEqual({ headings: ["Step 1 of 1"], statuses: ["Done"] });
     });
@@ -235,5 +236,98 @@ describe("the one request that was open when the page reloaded", () => {
     expect(
       screen.getAllByRole("link").filter((link) => link.textContent === "View transaction"),
     ).toHaveLength(1);
+  });
+});
+
+describe("what the finished card may claim", () => {
+  const HASH = `0x${"e".repeat(64)}`;
+  function claimedByOthers(net: MockChain) {
+    const entry = registrationName("alice");
+    net.seed("alice", ACCOUNT);
+    net.resolvers.set(entry.node, controllerConfig.contracts.QRLPublicResolver ?? "");
+    net.addresses.set(entry.node, ACCOUNT);
+    net.spellings.set(entry.node, entry.name);
+  }
+  async function reopen(net: TestWallet) {
+    net.connected = true;
+    net.stored = true;
+    const controller = new WalletController(controllerConfig, () => net);
+    render(<App config={controllerConfig} provider={net} controller={controller} />);
+    await act(() => controller.pair());
+    await screen.findAllByText("Ready");
+  }
+  const links = () =>
+    screen.queryAllByRole("link").filter((link) => link.textContent === "View transaction");
+
+  it("shows a replaced claim as done with no link and keeps the old message", async () => {
+    const net = new TestWallet();
+    claimedByOthers(net);
+    net.confirmedNonce = 1n;
+    // The user sped the claim up: the saved hash never landed, another transaction used the nonce.
+    savePendingClaim(controllerConfig, {
+      name: "alice.qrl",
+      account: ACCOUNT,
+      attemptId: "attempt-1",
+      primary: true,
+      update: { step: "claim", status: "unconfirmed", hash: HASH, nonce: "0x0" },
+    });
+    await reopen(net);
+    fireEvent.click(await screen.findByRole("button", { name: "Check confirmation" }));
+    await screen.findByText(
+      "The saved nonce has been used. Name records were checked; continue from the first incomplete step.",
+    );
+    expect(readPendingClaim(controllerConfig, ACCOUNT)).toBeNull();
+    expect(stepList().headings[0]).toBe("Step 1 of 2");
+    expect(stepList().statuses[0]).toBe("Done");
+    expect(links()).toHaveLength(0);
+    expect(screen.queryByText("Skipped")).toBeNull();
+  });
+
+  it("shows a claim that no check followed as done with no link when the records say so", async () => {
+    const net = new TestWallet();
+    claimedByOthers(net);
+    savePendingClaim(controllerConfig, {
+      name: "alice.qrl",
+      account: ACCOUNT,
+      attemptId: "attempt-1",
+      update: { step: "claim", status: "mismatched", hash: HASH, nonce: "0x0" },
+    });
+    await reopen(net);
+    fireEvent.click(await screen.findByRole("button", { name: "Re-check name state" }));
+    await waitFor(() => {
+      expect(readPendingClaim(controllerConfig, ACCOUNT)).toBeNull();
+    });
+    await waitFor(() => {
+      expect(stepList()).toEqual({ headings: ["Step 1 of 1"], statuses: ["Done"] });
+    });
+    expect(links()).toHaveLength(0);
+  });
+
+  it("does not show the finished plan to another account, or after a new search", async () => {
+    const net = new TestWallet();
+    await reopen(net);
+    await search();
+    fireEvent.click(screen.getByRole("button", { name: "Claim name" }));
+    await screen.findByText("alice.qrl is ready. It resolves to your address.");
+    expect(stepList().headings).toEqual(["Step 1 of 1"]);
+    // Another account with the same name still selected.
+    act(() => {
+      net.emit("accountsChanged", [OTHER]);
+    });
+    await waitFor(() => {
+      expect(stepList().headings).not.toEqual(["Step 1 of 1"]);
+    });
+    expect(screen.queryByText("Done", { selector: "dd" })).toBeNull();
+    act(() => {
+      net.emit("accountsChanged", [ACCOUNT]);
+    });
+    await waitFor(() => {
+      expect(stepList().headings).not.toEqual(["Step 1 of 1"]);
+    });
+    // The same name searched again keeps today's view.
+    fireEvent.change(screen.getByLabelText("Name"), { target: { value: "alice" } });
+    fireEvent.click(screen.getByRole("button", { name: "Search" }));
+    await screen.findByText("Owned by you", { selector: "dd" });
+    expect(stepList().headings).not.toEqual(["Step 1 of 1"]);
   });
 });
