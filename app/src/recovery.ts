@@ -135,6 +135,25 @@ export function decideRecovery(
 
   const steps = registrationSteps.filter((step) => step !== "primary" || saved.primary);
   const showFinished = steps.every((step) => records.state.complete[step]);
+  if (update.step === "claim" && isStepComplete(records.state, "claim")) {
+    // The one-transaction claim is one confirmed step. Its hash stays only when this check
+    // found that very transaction mined; a replaced or unchecked claim is shown as done by
+    // the name records alone, with no transaction to link.
+    const landed = result === checked && result.status === "confirmed";
+    return {
+      next: "delete",
+      pending: null,
+      updates: [
+        landed ? { ...update, status: "confirmed" } : { step: "claim", status: "confirmed" },
+      ],
+      message: showFinished
+        ? null
+        : status === "replaced"
+          ? "The saved nonce has been used. Name records were checked; continue from the first incomplete step."
+          : "Name records were checked. Continue from the first incomplete step.",
+      showFinished,
+    };
+  }
   return {
     next: "delete",
     pending: null,
