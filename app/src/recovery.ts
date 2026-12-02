@@ -1,4 +1,9 @@
-import { registrationSteps, type RegistrationState, type TransactionUpdate } from "@qns/sdk";
+import {
+  isStepComplete,
+  registrationSteps,
+  type RegistrationState,
+  type TransactionUpdate,
+} from "@qns/sdk";
 import type { PendingClaim } from "./storage";
 
 export type RecoveryCheck =
@@ -74,7 +79,7 @@ export function decideRecovery(
     // records decide.
     if (!records) return { ...keep(saved.update, null, "read"), updates: [] };
     if (records.status === "error") return { ...keep(saved.update, records.message), updates: [] };
-    if (!records.state.complete[update.step])
+    if (!isStepComplete(records.state, update.step))
       return {
         ...keep(
           saved.update,
@@ -122,7 +127,7 @@ export function decideRecovery(
       checkedUpdate,
       "Confirmation is still pending. Re-check name state or discard pending state to continue.",
     );
-  if (!stateOnly && status === "confirmed" && !records.state.complete[update.step]) {
+  if (!stateOnly && status === "confirmed" && !isStepComplete(records.state, update.step)) {
     const message =
       "The expected name record is still incomplete. Re-check name state to continue.";
     return keep({ ...update, status: "incomplete", message }, message);

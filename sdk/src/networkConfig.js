@@ -32,10 +32,16 @@ export const CONTRACT_NAMES = [
   "QRLSignatureVerifier",
 ];
 /**
+ * Contracts a record may list or leave out. A site works without them.
+ * @type {readonly ["QRLRegistrarController"]}
+ */
+export const OPTIONAL_CONTRACT_NAMES = ["QRLRegistrarController"];
+/**
  * @typedef {(typeof CONTRACT_NAMES)[number]} ContractName
+ * @typedef {(typeof OPTIONAL_CONTRACT_NAMES)[number]} OptionalContractName
  * @typedef {{network: string, chainId: number, rpcUrl: string, tld: "qrl",
  * qrl2PrecompileSet: "qrl2-pq-v1", genesisHash?: string, deploymentBlock?: number,
- * contracts: Record<ContractName, string | null>}} NetworkConfig
+ * contracts: Record<ContractName, string | null> & Partial<Record<OptionalContractName, string | null>>}} NetworkConfig
  */
 
 /**
@@ -77,7 +83,7 @@ export function parseNetworkConfig(value) {
       deploymentBlock <= 0)
   )
     throw new Error("Deployment block must be a positive integer");
-  /** @param {ContractName} name */
+  /** @param {ContractName | OptionalContractName} name */
   function contract(name) {
     if (!isRecord(value) || !isRecord(value.contracts)) throw new Error("Invalid contracts");
     const address = value.contracts[name];
@@ -101,6 +107,10 @@ export function parseNetworkConfig(value) {
       ReverseRegistrar: contract("ReverseRegistrar"),
       QRLPublicResolver: contract("QRLPublicResolver"),
       QRLSignatureVerifier: contract("QRLSignatureVerifier"),
+      // Only a record that lists the controller carries it.
+      ...(value.contracts.QRLRegistrarController !== undefined
+        ? { QRLRegistrarController: contract("QRLRegistrarController") }
+        : {}),
     },
   };
 }
