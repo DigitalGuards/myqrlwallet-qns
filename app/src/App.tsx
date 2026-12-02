@@ -89,6 +89,11 @@ function claimScope(claim: PendingClaim): ClaimScope {
   };
 }
 
+/** A plan whose first step is the one-transaction claim. */
+function ranClaim(plan: RegistrationPlan): boolean {
+  return plan.some((entry) => entry.step === "claim");
+}
+
 function sameClaimRequest(left: ClaimScope, right: ClaimScope): boolean {
   return (
     left.node === right.node && left.account === right.account && left.requestId === right.requestId
@@ -1069,7 +1074,22 @@ export function App({
       const failed = decision.updates.find((update) => update.status === "failed");
       if (visible()) {
         if (!failed) setUpdateState({ scope, items: decision.updates });
-        setFlow({ ...scope, primary: saved.primary ?? false });
+        // A recovered one-transaction claim is drawn as the plan that ran.
+        const recoveredClaim =
+          saved.update.step === "claim" &&
+          decision.updates.some((update) => update.step === "claim");
+        const separatePrimary =
+          (saved.primary ?? false) &&
+          !(records?.status === "read" && records.state.complete.primary);
+        const recoveredPlan: RegistrationPlan = [
+          { step: "claim", required: true },
+          ...(separatePrimary ? [{ step: "primary" as const, required: true }] : []),
+        ];
+        setFlow({
+          ...scope,
+          primary: saved.primary ?? false,
+          ...(recoveredClaim ? { plan: recoveredPlan } : {}),
+        });
         setPrimary(saved.primary ?? false);
       }
       if (failed) {
@@ -1188,7 +1208,11 @@ export function App({
     connected: wallet.account !== null,
     searching,
     searchError,
-    ...(claiming && flow?.plan ? { plan: flow.plan } : {}),
+    // The plan that ran stays on screen with its results. A one-transaction claim would
+    // otherwise be drawn as the five steps of a name that is already owned.
+    ...(flow?.plan && (claiming || (tracked === flow && updates.length > 0 && ranClaim(flow.plan)))
+      ? { plan: flow.plan }
+      : {}),
   };
 
   const approvalDetails = showApprovals && (

@@ -49,6 +49,14 @@ const approvalCount = (): number => {
   return Number(match[1]);
 };
 
+/** The step list of the claim card: its "Step n of m" lines and the status of each step. */
+const stepList = () => ({
+  headings: screen.queryAllByText(/^Step \d of \d$/).map((item) => item.textContent),
+  statuses: screen
+    .queryAllByText("Status")
+    .map((item) => item.parentElement?.querySelector("dd")?.textContent),
+});
+
 describe("the one-transaction claim on the page", () => {
   it("shows one step and one approval, and claims with one transaction", async () => {
     const { chain } = await renderConnected();
@@ -62,6 +70,12 @@ describe("the one-transaction claim on the page", () => {
     await screen.findByText("alice.qrl is ready. It resolves to your address.");
     expect(chain.sent).toHaveLength(1);
     expect(chain.sent[0]?.to).toBe(CONTROLLER);
+    // The list keeps the plan that ran: one confirmed step with its transaction link.
+    expect(stepList()).toEqual({ headings: ["Step 1 of 1"], statuses: ["Done"] });
+    expect(screen.queryByText("Skipped")).toBeNull();
+    expect(
+      screen.getAllByRole("link").filter((link) => link.textContent === "View transaction"),
+    ).toHaveLength(1);
     expect(readPendingClaim(controllerConfig, ACCOUNT)).toBeNull();
   });
 
@@ -76,6 +90,8 @@ describe("the one-transaction claim on the page", () => {
     );
     expect(chain.sent).toHaveLength(1);
     expect(chain.sent[0]?.data).toBe(claimCallData("alice", true));
+    expect(stepList()).toEqual({ headings: ["Step 1 of 1"], statuses: ["Done"] });
+    expect(screen.queryByText("Skipped")).toBeNull();
   });
 
   it("asks for a second approval for the primary name when the controller may not", async () => {
@@ -91,6 +107,11 @@ describe("the one-transaction claim on the page", () => {
     );
     expect(chain.sent).toHaveLength(2);
     expect(chain.sent[0]?.data).toBe(claimCallData("alice", false));
+    expect(stepList()).toEqual({
+      headings: ["Step 1 of 2", "Step 2 of 2"],
+      statuses: ["Done", "Done"],
+    });
+    expect(screen.queryByText("Skipped")).toBeNull();
   });
 
   it("keeps today's steps for a record without the controller", async () => {
@@ -206,5 +227,13 @@ describe("the one request that was open when the page reloaded", () => {
     await waitFor(() => {
       expect(readPendingClaim(controllerConfig, ACCOUNT)).toBeNull();
     });
+    // The recovered claim is one confirmed step with its link, not five that were skipped.
+    await waitFor(() => {
+      expect(stepList()).toEqual({ headings: ["Step 1 of 1"], statuses: ["Done"] });
+    });
+    expect(screen.queryByText("Skipped")).toBeNull();
+    expect(
+      screen.getAllByRole("link").filter((link) => link.textContent === "View transaction"),
+    ).toHaveLength(1);
   });
 });

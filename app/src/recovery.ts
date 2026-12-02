@@ -135,6 +135,17 @@ export function decideRecovery(
 
   const steps = registrationSteps.filter((step) => step !== "primary" || saved.primary);
   const showFinished = steps.every((step) => records.state.complete[step]);
+  if (update.step === "claim" && isStepComplete(records.state, "claim"))
+    // The one-transaction claim is one confirmed step, not five that had nothing to do.
+    return {
+      next: "delete",
+      pending: null,
+      updates: [{ ...update, status: "confirmed" }],
+      message: showFinished
+        ? null
+        : "Name records were checked. Continue from the first incomplete step.",
+      showFinished,
+    };
   return {
     next: "delete",
     pending: null,
