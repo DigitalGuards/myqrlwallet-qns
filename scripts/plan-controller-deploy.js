@@ -87,7 +87,7 @@ function web3Chain({ web3, config, sdk }) {
             const contract = new web3.qrl.Contract(artifact.abi);
             const deployTx = contract.deploy({ data: artifact.bytecode, arguments: constructorArguments });
             const gas = await deployTx.estimateGas({ from });
-            const deployed = await deployTx.send({ chainId: await assertNetworkIdentity(web3, config), from, gas: Math.floor(Number(gas) * 1.2) });
+            const deployed = await deployTx.send({ chainId: await assertNetworkIdentity(web3, config), from, gas: (BigInt(gas) * 120n + 99n) / 100n });
             return deployed.options.address;
         },
         async send(to, data) {
@@ -105,7 +105,8 @@ function web3Chain({ web3, config, sdk }) {
 async function main(argv = process.argv.slice(2)) {
     const mode = parseArguments(argv);
     try {
-        redact = makeRedactor(JSON.parse(fs.readFileSync(path.resolve(repoRoot, process.env.QNS_CONFIG ?? ""), "utf8")).rpcUrl);
+        const record = JSON.parse(fs.readFileSync(path.resolve(repoRoot, process.env.QNS_CONFIG ?? ""), "utf8"));
+        redact = makeRedactor(record.rpcUrl, { network: record.network, chainId: record.chainId });
     } catch {
         // The loader below reports a missing or invalid record.
     }

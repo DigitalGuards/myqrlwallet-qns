@@ -7,7 +7,7 @@ const { keccak256, utf8ToHex } = require("@theqrl/web3-utils");
 const { loadSdk } = require("../../scripts/lib/sdk");
 const { checkPowers } = require("../../scripts/lib/checkPowers");
 const { governanceMock } = require("./helpers/governanceMock");
-const { parseArguments, planController, runControllerPlan } = require("../../scripts/lib/controllerPlan");
+const { makeRedactor, parseArguments, planController, runControllerPlan } = require("../../scripts/lib/controllerPlan");
 
 const addr = (byte) => `Q${byte.repeat(64)}`;
 const CONTRACTS = {
@@ -44,6 +44,9 @@ function fakeChain(sdk, overrides = {}) {
         },
         async call(to, signature, args = []) {
             if (signature === state.failRead) throw new Error("read failed");
+            if (signature === "defaultResolver()") return `0x${word(state.defaultResolver ?? CONTRACTS.QRLPublicResolver)}`;
+            if (signature === "qns()") return `0x${word(state.controllerQns ?? CONTRACTS.QNSRegistry)}`;
+            if (signature === "baseNode()") return `0x${sdk.abi.bytes32Word(state.baseNode ?? sdk.nodeToHex(sdk.namehash("qrl")))}`;
             if (signature === "registrar()") return `0x${word(state.registrar ?? CONTRACTS.FIFSQRLRegistrar)}`;
             if (signature === "reverseRegistrar()") return `0x${word(CONTRACTS.ReverseRegistrar)}`;
             if (signature === "resolver()") return `0x${word(CONTRACTS.QRLPublicResolver)}`;
@@ -169,6 +172,8 @@ test("a failed postcondition or a wrong deployment stops the run", async () => {
         runControllerPlan({ config: makeConfig(), sdk, mode: parseArguments(args, {}), chain: fakeChain(sdk, overrides), log() {} });
     await assert.rejects(run({ noCode: true }), /No code at the configured/);
     await assert.rejects(run({ registrar: addr("ee") }), /different registrar/);
+    await assert.rejects(run({ controllerQns: addr("ee") }), /different registry/);
+    await assert.rejects(run({ baseNode: `0x${"ab".repeat(32)}` }), /different base node/);
     await assert.rejects(run({ preGranted: true }), /must not hold the grant yet/);
     await assert.rejects(run({ primaryAfterGrant: false }, ["--deploy", "--send-grant"]), /not enabled/);
     await assert.rejects(runControllerPlan({ config: makeConfig(), sdk, mode: parseArguments(["--deploy"], {}), chain: null, log() {} }), /needs a chain connection/);
@@ -238,7 +243,7 @@ test("--deploy and --send-grant refuse a registry that does not hold the wiring,
     const sdk = await loadSdk();
     const run = (overrides, args) =>
         runControllerPlan({ config: makeConfig(), sdk, mode: parseArguments(args, {}), chain: fakeChain(sdk, overrides), log() {} });
-    for (const [overrides, pattern] of [[{ qrlOwner: addr("ee") }, /owner of qrl/], [{ reverseNodeOwner: addr("ee") }, /owner of addr\.reverse/]]) {
+    for (const [overrides, pattern] of [[{ qrlOwner: addr("ee") }, /owner of qrl/], [{ reverseNodeOwner: addr("ee") }, /owner of addr\.reverse/], [{ defaultResolver: addr("ee") }, /default resolver of the ReverseRegistrar/]]) {
         const chain = fakeChain(sdk, overrides);
         await assert.rejects(runControllerPlan({ config: makeConfig(), sdk, mode: parseArguments(["--deploy"], {}), chain, log() {} }), pattern);
         assert.equal(chain.events.some((event) => event.startsWith("deploy")), false);
@@ -294,4 +299,169 @@ test("a failed connection prints neither the RPC host, its port nor the token", 
     for (const secret of [SECRET, "localhost", "127.0.0.1", "::1", ":1/", "ECONNREFUSED 127"]) {
         assert.equal(text.includes(secret), false, `output must not contain ${secret}`);
     }
+});
+
+// ---- redaction invariants (fixtures use example.org only)
+const PROTECTED_PATTERN = /Q[0-9a-fA-F]{128}|0x[0-9a-fA-F]+/g;
+const protectedParts = (text) => text.match(PROTECTED_PATTERN) ?? [];
+const address128 = (hex) => `Q${hex.repeat(Math.ceil(128 / hex.length)).slice(0, 128)}`;
+
+test("regression: a path segment of the proxy shape does not cut the network name in the header", async () => {
+    const sdk = await loadSdk();
+    const config = makeConfig({ network: "testnet-v3-private", rpcUrl: "https://rpc.example.org/api/qrl-rpc/testnet" });
+    const plain = collect();
+    const redacted = collect();
+    const redact = makeRedactor(config.rpcUrl, { network: config.network, chainId: config.chainId });
+    await runControllerPlan({ config, sdk, mode: parseArguments([], {}), log: plain.log });
+    await runControllerPlan({ config, sdk, mode: parseArguments([], {}), log: (line) => redacted.log(redact(line)) });
+    assert.deepEqual(redacted.lines, plain.lines);
+    assert.match(redacted.lines[0], /\(testnet-v3-private, chain 3151999\)/);
+});
+
+test("regression: short path segments leave printed addresses alone", () => {
+    for (const [url, hex] of [["https://rpc.example.org/v1/abc", "00abc1230000def"], ["https://rpc.example.org/200", "2002002001"], ["http://abc:8545", "abcabc0123"]]) {
+        const redact = makeRedactor(url);
+        const address = address128(hex);
+        const calldata = `0x${hex}${hex}200abc`;
+        const line = `to ${address} data ${calldata} Deployed QRLRegistrarController at ${address} (QRLRegistrarController is deployed at ${address})`;
+        assert.equal(redact(line), line, url);
+    }
+    const redact = makeRedactor("http://abc:8545");
+    assert.equal(redact("connect abc:8545 failed for abc, not abcdef"), "connect <redacted> failed for <redacted>, not abcdef");
+});
+
+test("regression: credentials are removed when they appear alone", () => {
+    const redact = makeRedactor("https://user1:hunter2pw@rpc.example.org/x");
+    assert.equal(redact("bad password hunter2pw"), "bad password <redacted>");
+    assert.equal(redact("user user1 refused"), "user <redacted> refused");
+    assert.equal(redact("GET https://user1:hunter2pw@rpc.example.org/x failed"), "GET <redacted> failed");
+});
+
+test("regression: parts shaped like 0x data are still removed", () => {
+    assert.equal(makeRedactor("https://rpc.0xdao.example.org/")("getaddrinfo ENOTFOUND rpc.0xdao.example.org"), "getaddrinfo ENOTFOUND <redacted>");
+    const token = "kT9s0xA7Qm2LpZ81bXcR4";
+    const redact = makeRedactor(`https://rpc.example.org/v2/${token}`);
+    assert.equal(redact(`request to https://rpc.example.org/v2/${token} failed`), "request to <redacted> failed");
+    assert.equal(redact(`token ${token} rejected`), "token <redacted> rejected");
+    assert.equal(makeRedactor("https://user:0xA7pass@rpc.example.org/")("bad 0xA7pass here"), "bad <redacted> here");
+});
+
+test("regression: a one-label host, a short token and a lone percent sign", () => {
+    assert.equal(makeRedactor("https://abc/")("ENOTFOUND abc, not abcdef"), "ENOTFOUND <redacted>, not abcdef");
+    assert.equal(makeRedactor("https://rpc.example.org/v2/abcd1234efgh")("invalid project id abcd1234efgh"), "invalid project id <redacted>");
+    const redact = makeRedactor("https://user:pa%ss@rpc.example.org/api/token12345678");
+    assert.equal(redact("password pa%ss, token token12345678"), "password <redacted>, token <redacted>");
+});
+
+test("generated addresses: printed data survives and every part of the address goes", () => {
+    let seed = 20261202;
+    const next = () => {
+        seed = (seed * 1664525 + 1013904223) >>> 0;
+        return seed;
+    };
+    const pick = (alphabet, length) => Array.from({ length }, () => alphabet[next() % alphabet.length]).join("");
+    const letters = "abcdefghijklmnopqrstuvwxyz0123456789ABCDEFXZ";
+    const chunk = (length) => (next() % 3 === 0 ? `0x${pick("0123456789abcdefAF", Math.max(1, length - 2))}` : pick(letters, length));
+    const size = (max) => 1 + (next() % max);
+    for (let round = 0; round < 400; round++) {
+        const labelCount = size(3);
+        const host = Array.from({ length: labelCount }, () => chunk(size(8))).join(".") + (labelCount === 1 ? "" : ".example.org");
+        const hostWithPort = `${host}:${8000 + (next() % 1000)}`;
+        const segments = Array.from({ length: size(3) }, () => chunk(size(24)));
+        const user = chunk(size(8));
+        const password = chunk(size(10));
+        const queryValue = chunk(size(20));
+        const path = `/${segments.join("/")}`;
+        const url = `https://${user}:${password}@${hostWithPort}${path}?k=${queryValue}`;
+        const redact = makeRedactor(url);
+        const secrets = new Set([url, host, hostWithPort, user, password, path, ...segments, queryValue, "k"]);
+        const addresses = [0, 1, 2].map(() => `Q${pick("0123456789abcdef", 128)}`);
+        const hashes = [`0x${pick("0123456789abcdef", 64)}`, `0x${pick("0123456789abcdef", 130)}`, `0x${pick("0123456789abcdef", 8)}`];
+        const line = `to ${addresses[0]} data ${hashes[0]} Deployed QRLRegistrarController at ${addresses[1]} ${hashes[1]} (QRLRegistrarController is deployed at ${addresses[2]}) ${hashes[2]}`;
+        const out = redact(line);
+        for (const printed of [...addresses, ...hashes]) {
+            if (!secrets.has(printed)) assert.ok(out.includes(printed), `${printed} changed for ${url}`);
+        }
+        assert.deepEqual(protectedParts(out).filter((part) => !secrets.has(part)), protectedParts(line).filter((part) => !secrets.has(part)), url);
+        const alone = (label, value) => `${label}=${value};`;
+        const leaky = [
+            `connect failed: ${url}`,
+            alone("host", host),
+            alone("hostport", hostWithPort),
+            alone("user", user),
+            alone("password", password),
+            alone("path", path),
+            ...(queryValue.length >= 3 ? [alone("query", queryValue)] : []),
+            ...segments.filter((part) => part.length >= 3).map((part, index) => alone(`part${index}`, part)),
+        ].join(" ");
+        const cleaned = redact(leaky);
+        const standalone = (label, value) => value.length >= 3 || label === "hostport" || label === "path" || (label === "host" && value.includes("."));
+        for (const [label, value] of [["host", host], ["hostport", hostWithPort], ["user", user], ["password", password], ["path", path], ...(queryValue.length >= 3 ? [["query", queryValue]] : [])]) {
+            if (!standalone(label, value)) continue;
+            assert.equal(cleaned.includes(alone(label, value)), false, `${label} survived for ${url}`);
+        }
+        segments.filter((part) => part.length >= 3).forEach((part, index) => {
+            assert.equal(cleaned.includes(alone(`part${index}`, part)), false, `part ${part} survived for ${url}`);
+        });
+        assert.equal(cleaned.includes(url), false, url);
+    }
+});
+
+test("regression: a value with punctuation never eats the edge of an address or data", () => {
+    const address = `Q${"c1".repeat(64)}`;
+    const data = `0x${"ab".repeat(32)}`;
+    const cases = [
+        ["https://rpc.example.org/c1,", `  method  ReverseRegistrar.setController(${address}, true)`],
+        ["https://rpc.example.org/1%22", `  "contracts": { "QRLRegistrarController": "${address}" }`],
+        ["https://rpc.example.org/0", `see tx/${data}`],
+    ];
+    for (const [url, line] of cases) assert.equal(makeRedactor(url)(line), line, url);
+});
+
+test("secrets glued to a hyphen or underscore are removed, short parts keep their hyphenated neighbours", () => {
+    const token = "kT9s0xA7Qm2LpZ81bXcR4";
+    const redact = makeRedactor(`https://rpc.example.org/v2/${token}`);
+    assert.equal(redact(`key_${token} and ${token}-1`), "key_<redacted> and <redacted>-1");
+    assert.equal(makeRedactor("https://abc/")("ENOTFOUND srv-abc"), "ENOTFOUND srv-<redacted>");
+    const header = makeRedactor("https://rpc.example.org/api/qrl-rpc/testnet", { network: "testnet-v3-private", chainId: 1 });
+    assert.equal(header("plan (testnet-v3-private, chain 1)"), "plan (testnet-v3-private, chain 1)");
+});
+
+test("query keys stay, query values go, and percent forms match in either case", () => {
+    const redact = makeRedactor("https://rpc.example.org/?token=abc123def456ghi789xyz&key=abcd");
+    assert.equal(redact("token=abc123def456ghi789xyz, key=abcd, bad token and key"), "token=<redacted>, key=<redacted>, bad token and key");
+    assert.equal(makeRedactor("https://rpc.example.org/api,key99")("GET /api%2ckey99 and /api%2Ckey99"), "GET /<redacted> and /<redacted>");
+});
+
+test("a lone surrogate in the record text does not disable the redactor", () => {
+    const redact = makeRedactor("https://rpc.example.org/\ud800path");
+    assert.equal(redact("getaddrinfo ENOTFOUND rpc.example.org"), "getaddrinfo ENOTFOUND <redacted>");
+});
+
+test("regression: a short token is removed beside a hyphen, an underscore or a percent escape", () => {
+    assert.equal(makeRedactor("https://rpc.example.org/v2/abcd1234efgh")("url=key_abcd1234efgh -abcd1234efgh"), "url=key_<redacted> -<redacted>");
+    assert.equal(makeRedactor("https://rpc.example.org/x/tok3n")("/x%2Ftok3n and /x%2ftok3n"), "/x%2F<redacted> and /x%2f<redacted>");
+});
+
+test("regression: the network name and chain id of the record are not secrets on their own", () => {
+    const chain = 3151909;
+    assert.equal(
+        makeRedactor("https://rpc.example.org/api/qrl-rpc/testnet", { network: "testnet-v3-private", chainId: chain })(`(testnet-v3-private, chain ${chain})`),
+        `(testnet-v3-private, chain ${chain})`,
+    );
+    assert.equal(makeRedactor(`https://rpc.example.org/${chain}`, { network: "testnet", chainId: chain })(`(testnet, chain ${chain})`), `(testnet, chain ${chain})`);
+    assert.equal(makeRedactor("https://rpc.example.org/testnet", { network: "testnet-v3", chainId: 1 })("QRL testnet"), "QRL testnet");
+    // Inside a whole form of the address they still go.
+    assert.equal(makeRedactor("https://rpc.example.org/api/testnet", { network: "testnet", chainId: 1 })("GET https://rpc.example.org/api/testnet"), "GET <redacted>");
+});
+
+test("regression: values of fewer than 3 characters are not secrets, and a lone letter in a credential cuts nothing", () => {
+    assert.equal(makeRedactor("https://u:a@rpc.example.org/")("a controller would deploy"), "a controller would deploy");
+});
+
+test("regression: query values are removed as written, with a plus sign, and an IPv6 host without brackets", () => {
+    assert.equal(makeRedactor("https://rpc.example.org/?key=ab+cd1234efgh")("bad key ab+cd1234efgh"), "bad key <redacted>");
+    const redact = makeRedactor("http://[2001:db8::5]:8545/");
+    const out = redact("connect ECONNREFUSED 2001:db8::5:8545 address: '2001:db8::5'");
+    assert.equal(out.includes("2001:db8::5"), false);
 });

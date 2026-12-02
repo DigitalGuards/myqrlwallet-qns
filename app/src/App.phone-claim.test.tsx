@@ -334,10 +334,10 @@ describe("stopped and failing requests", () => {
         throwThis: { code: -32000, message: "Insufficient funds for the network fee" },
       });
     });
-    await waitFor(() => {
-      expect(readPendingClaim(config, ACCOUNT)).toBeNull();
-    });
-    expect(screen.getByText("Insufficient funds for the network fee")).toBeDefined();
+    // The page draws the wallet's words after React has handled the answer, which is later than
+    // the saved claim going away: wait for the text, then look at the saved claim.
+    await screen.findByText("Insufficient funds for the network fee");
+    expect(readPendingClaim(config, ACCOUNT)).toBeNull();
   });
 
   it("leaves the saved request when the library ends a stopped request with a text code", async () => {
