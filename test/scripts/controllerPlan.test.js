@@ -404,3 +404,34 @@ test("generated addresses: printed data survives and every part of the address g
         assert.equal(cleaned.includes(url), false, url);
     }
 });
+
+test("regression: a value with punctuation never eats the edge of an address or data", () => {
+    const address = `Q${"c1".repeat(64)}`;
+    const data = `0x${"ab".repeat(32)}`;
+    const cases = [
+        ["https://rpc.example.org/c1,", `  method  ReverseRegistrar.setController(${address}, true)`],
+        ["https://rpc.example.org/1%22", `  "contracts": { "QRLRegistrarController": "${address}" }`],
+        ["https://rpc.example.org/0", `see tx/${data}`],
+    ];
+    for (const [url, line] of cases) assert.equal(makeRedactor(url)(line), line, url);
+});
+
+test("secrets glued to a hyphen or underscore are removed, short parts keep their hyphenated neighbours", () => {
+    const token = "kT9s0xA7Qm2LpZ81bXcR4";
+    const redact = makeRedactor(`https://rpc.example.org/v2/${token}`);
+    assert.equal(redact(`key_${token} and ${token}-1`), "key_<redacted> and <redacted>-1");
+    assert.equal(makeRedactor("https://abc/")("ENOTFOUND srv-abc"), "ENOTFOUND srv-<redacted>");
+    const header = makeRedactor("https://rpc.example.org/api/qrl-rpc/testnet");
+    assert.equal(header("plan (testnet-v3-private, chain 1)"), "plan (testnet-v3-private, chain 1)");
+});
+
+test("query keys stay, query values go, and percent forms match in either case", () => {
+    const redact = makeRedactor("https://rpc.example.org/?token=abc123def456ghi789xyz&key=abcd");
+    assert.equal(redact("token=abc123def456ghi789xyz, key=abcd, bad token and key"), "token=<redacted>, key=<redacted>, bad token and key");
+    assert.equal(makeRedactor("https://rpc.example.org/api,key99")("GET /api%2ckey99 and /api%2Ckey99"), "GET /<redacted> and /<redacted>");
+});
+
+test("a lone surrogate in the record text does not disable the redactor", () => {
+    const redact = makeRedactor("https://rpc.example.org/\ud800path");
+    assert.equal(redact("getaddrinfo ENOTFOUND rpc.example.org"), "getaddrinfo ENOTFOUND <redacted>");
+});

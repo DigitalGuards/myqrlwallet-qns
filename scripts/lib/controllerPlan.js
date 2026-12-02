@@ -109,18 +109,22 @@ async function assertWiring(chain, sdk, contracts) {
 
 // Removes the record's RPC address from text that a failed connection can
 // carry: the whole address, origin, host with port, host name, user name,
-// password, whole path, whole query, and every path or query part of 3
-// characters or more. Two rules keep printed data intact by construction:
+// password, whole path, whole query, every query value and every path part of
+// 3 characters or more, each also percent-encoded in upper and lower case.
+// Matching keeps printed data intact by construction:
 //   - A value with a character outside [A-Za-z0-9] (a dotted host name, host:port,
 //     the whole address, path or query, a part with a hyphen) is replaced wherever
-//     it occurs. Q addresses and 0x data hold only letters and digits, so such a
-//     value cannot lie inside them.
-//   - A value of letters and digits only (a one-label host such as abc in
-//     https://abc/, a user name, a password, a path or query part) is replaced
-//     only as a whole word: not directly next to [A-Za-z0-9_-]. A whole word
-//     cannot lie inside an address or calldata, and abcdef stays alone for abc.
+//     it occurs, except that an end which is a letter or digit must not touch
+//     another letter or digit. Then no match takes part of a run of letters and
+//     digits, so no Q address and no 0x string loses a character.
+//   - A value of letters and digits only (a one-label host such as abc, a user
+//     name, a password, a path or query part) is replaced only as a whole word.
+//     Hosts, credentials and parts of 16 characters or more are words unless a
+//     letter or digit touches them; parts shorter than 16 also keep out of
+//     hyphen and underscore neighbours, so testnet stays in testnet-v3-private.
 //     A 0x string that equals such a value in full is removed with it.
 const MIN_PART_LENGTH = 3;
+const TOKEN_LENGTH = 16;
 const escapeRegExp = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const safeDecode = (value) => {
     try {
@@ -129,62 +133,78 @@ const safeDecode = (value) => {
         return value;
     }
 };
+const safeEncode = (value) => {
+    try {
+        return encodeURIComponent(value);
+    } catch {
+        return value;
+    }
+};
 
 function makeRedactor(rpcUrl) {
-    const anywhere = new Set();
-    const words = new Set();
-    // Host names compare without case: a URL parser lowercases them.
-    const caseless = new Set();
-    const add = (value, ignoreCase = false) => {
+    // value -> { ignoreCase, wide }; a value added twice keeps the stricter flags
+    const entries = new Map();
+    const add = (value, { ignoreCase = false, wide = false } = {}) => {
         if (typeof value !== "string" || value.length === 0) return;
-        for (const form of new Set([value, encodeURIComponent(value)])) {
-            (/[^A-Za-z0-9]/.test(form) ? anywhere : words).add(form);
-            if (ignoreCase) caseless.add(form);
+        const encoded = safeEncode(value);
+        const lower = encoded.replace(/%[0-9A-F]{2}/g, (escape) => escape.toLowerCase());
+        for (const form of new Set([value, encoded, lower])) {
+            const known = entries.get(form);
+            entries.set(form, known ? { ignoreCase: known.ignoreCase || ignoreCase, wide: known.wide && wide } : { ignoreCase, wide });
         }
+    };
+    const addDecoded = (value, options) => {
+        add(value, options);
+        add(safeDecode(value), options);
     };
     if (typeof rpcUrl === "string" && rpcUrl.length > 0) {
         add(rpcUrl);
         // The text as written: a URL parser rewrites some hosts (0x2 becomes 0.0.0.2).
         const written = /^[A-Za-z][A-Za-z0-9+.-]*:\/\/(?:([^/?#@]*)@)?(\[[^\]]*\]|[^/?#:]*)(:\d*)?/.exec(rpcUrl);
         if (written) {
-            add(written[2], true);
-            if (written[3]) add(`${written[2]}${written[3]}`, true);
+            add(written[2], { ignoreCase: true });
+            if (written[3]) add(`${written[2]}${written[3]}`, { ignoreCase: true });
             if (written[1] !== undefined) {
                 const colon = written[1].indexOf(":");
                 for (const value of colon < 0 ? [written[1]] : [written[1].slice(0, colon), written[1].slice(colon + 1)]) {
-                    add(value);
-                    add(safeDecode(value));
+                    addDecoded(value);
                 }
             }
         }
         try {
             const url = new URL(rpcUrl);
             for (const value of [url.href, url.origin]) add(value);
-            for (const value of [url.host, url.hostname]) add(value, true);
-            for (const value of [url.username, url.password]) {
-                add(value);
-                add(safeDecode(value));
-            }
+            for (const value of [url.host, url.hostname]) add(value, { ignoreCase: true });
+            for (const value of [url.username, url.password]) addDecoded(value);
             if (url.pathname.length > 1) add(url.pathname);
             if (url.search.length > 1) add(url.search);
-            const parts = [...url.pathname.split("/"), ...[...url.searchParams].flat()];
+            // Query keys such as key or token are ordinary words: values only.
+            const parts = [...url.pathname.split("/"), ...[...url.searchParams].map(([, value]) => value)];
             for (const part of parts) {
-                if (part.length >= MIN_PART_LENGTH) {
-                    add(part);
-                    add(safeDecode(part));
-                }
+                if (part.length >= MIN_PART_LENGTH) addDecoded(part, { wide: part.length < TOKEN_LENGTH });
             }
         } catch {
             // Not a URL: the whole text added above is all there is to remove.
         }
     }
-    const flags = (value) => (caseless.has(value) ? "gi" : "g");
-    const bounded = (value) => new RegExp(`(?<![A-Za-z0-9_-])${escapeRegExp(value)}(?![A-Za-z0-9_-])`, flags(value));
-    const byLength = (a, b) => b.length - a.length;
+    const rules = [...entries]
+        .sort(([a], [b]) => b.length - a.length)
+        .map(([value, { ignoreCase, wide }]) => {
+            let before = "";
+            let after = "";
+            if (/[^A-Za-z0-9]/.test(value)) {
+                if (/^[A-Za-z0-9]/.test(value)) before = "(?<![A-Za-z0-9])";
+                if (/[A-Za-z0-9]$/.test(value)) after = "(?![A-Za-z0-9])";
+            } else {
+                const neighbour = wide ? "[A-Za-z0-9_-]" : "[A-Za-z0-9]";
+                before = `(?<!${neighbour})`;
+                after = `(?!${neighbour})`;
+            }
+            return new RegExp(`${before}${escapeRegExp(value)}${after}`, ignoreCase ? "gi" : "g");
+        });
     return (text) => {
         let out = String(text);
-        for (const value of [...anywhere].sort(byLength)) out = out.replace(new RegExp(escapeRegExp(value), flags(value)), "<redacted>");
-        for (const value of [...words].sort(byLength)) out = out.replace(bounded(value), "<redacted>");
+        for (const rule of rules) out = out.replace(rule, "<redacted>");
         return out
             .replace(/\b(?:\d{1,3}\.){3}\d{1,3}(?::\d+)?\b/g, "<address>")
             .replace(/\[[0-9a-fA-F:]+\](?::\d+)?/g, "<address>")
