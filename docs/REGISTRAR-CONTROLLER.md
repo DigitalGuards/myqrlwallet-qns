@@ -50,14 +50,29 @@ Unicode normalization is not attempted on chain. The registrar takes any label h
 
 ## Trust
 
-The controller has no owner, no admin function, no storage beyond five immutables, no payable function and no upgrade hook. Its constructor reads the registry, the base node and the wiring, and refuses (`WiringMismatch`) a registrar that reports no registry, a reverse registrar or resolver on another registry, a resolver that does not trust the given reverse registrar, a base node other than `qrl` (the `.qrl` suffix is written into records), a registrar that does not own `qrl` in the registry, and a reverse registrar that does not own `addr.reverse`. The last two would otherwise deploy a controller whose every claim reverts. `npm run plan:controller` reads the same two owners before `--deploy` and before `--send-grant`. The `QNSClaimController` suite breaks each condition on its own.
+The controller has no owner, no admin function, no storage beyond six immutables (the five getters and the `addr.reverse` node), no payable function and no upgrade hook. Its constructor refuses (`WiringMismatch`) each of these conditions, and the `QNSClaimController` suite breaks each one on its own:
+
+1. the registrar, the reverse registrar or the resolver has no code (three conditions; a zero address included);
+2. the registry the registrar reports has no code (the zero address or any other address without code);
+3. the reverse registrar or the resolver reports another registry (two conditions);
+4. the resolver does not trust the given reverse registrar;
+5. the default resolver of the reverse registrar is not the given resolver;
+6. the base node is not `qrl` (the `.qrl` suffix is written into records);
+7. the registry owner of `qrl` is not the registrar;
+8. the registry owner of `addr.reverse` is not the reverse registrar.
+
+The last two would otherwise deploy a controller whose every claim reverts, and the default-resolver check makes the reverse registrar's default resolver and the controller's resolver the same contract at deployment, as the SDK and the power check require. A later change of the default resolver does not change what the controller writes: it always passes its own resolver. `npm run plan:controller` reads the owners and the default resolver before `--deploy` and before `--send-grant`, and reads all five getters of the deployed controller afterwards.
 
 Step 9 needs the controller to be a controller on the ReverseRegistrar (`setController(controller, true)`, owner only). The grant is a separate decision of the owner:
 
 - A ReverseRegistrar controller can write the reverse record of any address. This is the power the grant hands over. The controller code passes `msg.sender` as the address, as the owner, and nothing else; the ABI of `claim` has no other address. A calling contract gets a reverse record for its own address.
 - If the controller code had a defect, the defect could use that power. The code is short, has no external input besides the label and the flag, and calls only the four immutable QNS contracts.
-- Without the grant, `claim(label, true)` reverts with `PrimaryNotEnabled` before any write, and `claim(label, false)` works. The page reads `primaryEnabled()` and falls back to `claim(label, false)` plus the user's own primary-name transaction.
+- `primaryEnabled()` is true while the grant holds and the registry lists the ReverseRegistrar as the direct owner of `addr.reverse`. Without the second part, a primary write after `addr.reverse` moved would revert deep in the registry with an error that names nothing; the check turns that into `PrimaryNotEnabled` before any write. The rule is narrow: when `addr.reverse` is held by an account that approved the reverse registrar as its operator, the write would work but `primaryEnabled()` is false, and the caller sets the primary name with its own transaction. Without the grant, or after `addr.reverse` moved to another reverse registrar, `claim(label, true)` reverts with `PrimaryNotEnabled` before any write, and `claim(label, false)` works. The page reads `primaryEnabled()` and falls back to `claim(label, false)` plus the user's own primary-name transaction.
 - The power check reports an enabled ReverseRegistrar controller that is not in `powerCheck.reverseControllers` as `UNEXPECTED_HOLDER`. Add the entry after the grant is on chain; before that, the check reports `MISSING_CONTROLLER`.
+
+## Gas
+
+One claim with a primary name for a fresh caller, measured in the suite from the harness (the figure includes the hop through a calling contract). In the deployed codegen mode (via-IR, optimized) a 7-byte label costs 329,861 gas and a 63-byte label 435,047. The other modes: legacy 420,750 and 527,891, legacy optimized 363,186 and 471,491, via-IR 608,001 and 771,772. The suite bounds the short label below 700,000 and the longest label below 850,000 in every mode.
 
 ## What it does not do
 
