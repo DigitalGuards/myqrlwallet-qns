@@ -213,7 +213,7 @@ QNS_CONFIG=config/local-qip55.json npm --prefix app run dev
 VITE_SITE=dotqrl npm --prefix app run build
 ```
 
-Wallets: the EIP-6963 picker accepts MyQRLWallet Extension and the QRL Web3 Wallet. Web and phone wallets pair through `@qrlwallet/connect` with the shared `@qrlwallet/connect-ui` modal, and on a phone the wallet option opens the wallet app. A paired session is restored after a page reload or a browser restart, since `@qrlwallet/connect` 5.3.0, which the app uses. Checks, recovery rules and the owned-names logic are in [`app/README.md`](app/README.md).
+Wallets: the EIP-6963 picker accepts MyQRLWallet Extension and the QRL Web3 Wallet. Web and phone wallets pair through `@qrlwallet/connect` with the shared `@qrlwallet/connect-ui` modal, and on a phone the wallet option opens the wallet app. A paired session is restored after a page reload or a browser restart, with `@qrlwallet/connect` 5.5.0, which the app uses. Checks, recovery rules and the owned-names logic are in [`app/README.md`](app/README.md).
 
 ## Local QRL 2.0 network
 

@@ -1,6 +1,6 @@
 # QNS registration app
 
-React, TypeScript, Vite and Tailwind frontend for the existing Hyperion QNS contracts. It uses the QRL Blue palette and wallet patterns from the QuantaPool and QuantaSwap frontends. Connect is pinned to `5.4.0` and the shared pairing modal to `0.6.1`.
+React, TypeScript, Vite and Tailwind frontend for the existing Hyperion QNS contracts. It uses the QRL Blue palette and wallet patterns from the QuantaPool and QuantaSwap frontends. Connect is pinned to `5.5.0` and the shared pairing modal to `0.6.1`.
 
 ## Run locally
 
