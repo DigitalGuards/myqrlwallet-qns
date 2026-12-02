@@ -105,7 +105,8 @@ function web3Chain({ web3, config, sdk }) {
 async function main(argv = process.argv.slice(2)) {
     const mode = parseArguments(argv);
     try {
-        redact = makeRedactor(JSON.parse(fs.readFileSync(path.resolve(repoRoot, process.env.QNS_CONFIG ?? ""), "utf8")).rpcUrl);
+        const record = JSON.parse(fs.readFileSync(path.resolve(repoRoot, process.env.QNS_CONFIG ?? ""), "utf8"));
+        redact = makeRedactor(record.rpcUrl, { network: record.network, chainId: record.chainId });
     } catch {
         // The loader below reports a missing or invalid record.
     }

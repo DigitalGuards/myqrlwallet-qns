@@ -311,7 +311,7 @@ test("regression: a path segment of the proxy shape does not cut the network nam
     const config = makeConfig({ network: "testnet-v3-private", rpcUrl: "https://rpc.example.org/api/qrl-rpc/testnet" });
     const plain = collect();
     const redacted = collect();
-    const redact = makeRedactor(config.rpcUrl);
+    const redact = makeRedactor(config.rpcUrl, { network: config.network, chainId: config.chainId });
     await runControllerPlan({ config, sdk, mode: parseArguments([], {}), log: plain.log });
     await runControllerPlan({ config, sdk, mode: parseArguments([], {}), log: (line) => redacted.log(redact(line)) });
     assert.deepEqual(redacted.lines, plain.lines);
@@ -395,7 +395,9 @@ test("generated addresses: printed data survives and every part of the address g
             ...segments.filter((part) => part.length >= 3).map((part, index) => alone(`part${index}`, part)),
         ].join(" ");
         const cleaned = redact(leaky);
+        const standalone = (label, value) => value.length >= 3 || label === "hostport" || label === "path" || (label === "host" && value.includes("."));
         for (const [label, value] of [["host", host], ["hostport", hostWithPort], ["user", user], ["password", password], ["path", path], ...(queryValue.length >= 3 ? [["query", queryValue]] : [])]) {
+            if (!standalone(label, value)) continue;
             assert.equal(cleaned.includes(alone(label, value)), false, `${label} survived for ${url}`);
         }
         segments.filter((part) => part.length >= 3).forEach((part, index) => {
@@ -421,7 +423,7 @@ test("secrets glued to a hyphen or underscore are removed, short parts keep thei
     const redact = makeRedactor(`https://rpc.example.org/v2/${token}`);
     assert.equal(redact(`key_${token} and ${token}-1`), "key_<redacted> and <redacted>-1");
     assert.equal(makeRedactor("https://abc/")("ENOTFOUND srv-abc"), "ENOTFOUND srv-<redacted>");
-    const header = makeRedactor("https://rpc.example.org/api/qrl-rpc/testnet");
+    const header = makeRedactor("https://rpc.example.org/api/qrl-rpc/testnet", { network: "testnet-v3-private", chainId: 1 });
     assert.equal(header("plan (testnet-v3-private, chain 1)"), "plan (testnet-v3-private, chain 1)");
 });
 
@@ -434,4 +436,32 @@ test("query keys stay, query values go, and percent forms match in either case",
 test("a lone surrogate in the record text does not disable the redactor", () => {
     const redact = makeRedactor("https://rpc.example.org/\ud800path");
     assert.equal(redact("getaddrinfo ENOTFOUND rpc.example.org"), "getaddrinfo ENOTFOUND <redacted>");
+});
+
+test("regression: a short token is removed beside a hyphen, an underscore or a percent escape", () => {
+    assert.equal(makeRedactor("https://rpc.example.org/v2/abcd1234efgh")("url=key_abcd1234efgh -abcd1234efgh"), "url=key_<redacted> -<redacted>");
+    assert.equal(makeRedactor("https://rpc.example.org/x/tok3n")("/x%2Ftok3n and /x%2ftok3n"), "/x%2F<redacted> and /x%2f<redacted>");
+});
+
+test("regression: the network name and chain id of the record are not secrets on their own", () => {
+    const chain = 3151909;
+    assert.equal(
+        makeRedactor("https://rpc.example.org/api/qrl-rpc/testnet", { network: "testnet-v3-private", chainId: chain })(`(testnet-v3-private, chain ${chain})`),
+        `(testnet-v3-private, chain ${chain})`,
+    );
+    assert.equal(makeRedactor(`https://rpc.example.org/${chain}`, { network: "testnet", chainId: chain })(`(testnet, chain ${chain})`), `(testnet, chain ${chain})`);
+    assert.equal(makeRedactor("https://rpc.example.org/testnet", { network: "testnet-v3", chainId: 1 })("QRL testnet"), "QRL testnet");
+    // Inside a whole form of the address they still go.
+    assert.equal(makeRedactor("https://rpc.example.org/api/testnet", { network: "testnet", chainId: 1 })("GET https://rpc.example.org/api/testnet"), "GET <redacted>");
+});
+
+test("regression: values of fewer than 3 characters are not secrets, and a lone letter in a credential cuts nothing", () => {
+    assert.equal(makeRedactor("https://u:a@rpc.example.org/")("a controller would deploy"), "a controller would deploy");
+});
+
+test("regression: query values are removed as written, with a plus sign, and an IPv6 host without brackets", () => {
+    assert.equal(makeRedactor("https://rpc.example.org/?key=ab+cd1234efgh")("bad key ab+cd1234efgh"), "bad key <redacted>");
+    const redact = makeRedactor("http://[2001:db8::5]:8545/");
+    const out = redact("connect ECONNREFUSED 2001:db8::5:8545 address: '2001:db8::5'");
+    assert.equal(out.includes("2001:db8::5"), false);
 });

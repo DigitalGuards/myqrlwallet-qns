@@ -137,10 +137,15 @@ contract QRLRegistrarController {
     }
 
     /// @notice True when `claim(label, true)` can set the caller's primary name:
-    ///         this contract is a controller on the ReverseRegistrar and that
-    ///         ReverseRegistrar still owns `addr.reverse` in the registry. The
-    ///         second part turns false when `addr.reverse` moves to another
-    ///         reverse registrar, where the grant would write nothing.
+    ///         this contract is a controller on the ReverseRegistrar and the
+    ///         registry lists that ReverseRegistrar as the direct owner of
+    ///         `addr.reverse`. Without the second part, a primary write after
+    ///         `addr.reverse` moved would revert deep in the registry with an
+    ///         error that names nothing; this check turns that into
+    ///         `PrimaryNotEnabled` before any write. The rule is narrow: when
+    ///         `addr.reverse` is held by an account that approved the reverse
+    ///         registrar as its operator, the write would work but this returns
+    ///         false, and the caller sets the primary name with its own transaction.
     function primaryEnabled() public view returns (bool) {
         return
             reverseRegistrar.controllers(address(this)) &&
