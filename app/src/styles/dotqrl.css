@@ -477,10 +477,19 @@ html[data-site="dotqrl"] {
   grid-column: 1;
   grid-row: 2;
 }
+/* The parts of the panel are grid or flex items, whose margins do not collapse. When the block
+   or the lower part follows, the gap after a message at the end of the top part is the one the
+   next element asks for, as it was when they were siblings in one flow. */
+[data-site="dotqrl"]
+  .hero
+  .register-top:is(:has(~ .register-rest > *), :has(~ .register-side > .claim-action))
+  > :last-child {
+  margin-bottom: 0;
+}
 /* Wide: the register panel has no box of its own, so its three parts take places in the page
    grid. The big name and the claim block share one column cell, the block directly under the
    name whatever its height. In the document the block follows the search form. */
-@media (min-width: 801px) {
+@media (width > 800px) {
   [data-site="dotqrl"] .hero.page {
     grid-template-rows: auto auto 1fr;
   }
@@ -497,6 +506,7 @@ html[data-site="dotqrl"] {
     grid-row: 3;
     padding-bottom: 40px;
   }
+
   [data-site="dotqrl"] .hero .register-side {
     grid-column: 2;
     grid-row: 1 / span 3;
@@ -668,7 +678,7 @@ html[data-site="dotqrl"] {
   color: var(--q-on-accent);
 }
 
-@media (max-width: 800px) {
+@media (width <= 800px) {
   [data-site="dotqrl"] .hero.page {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -681,6 +691,10 @@ html[data-site="dotqrl"] {
   }
   [data-site="dotqrl"] .hero .register-top {
     order: 0;
+  }
+  /* The register link lands where it did when the panel held the target. */
+  [data-site="dotqrl"] .hero #register {
+    scroll-margin-top: 8px;
   }
   [data-site="dotqrl"] .hero .claim-action {
     order: 1;

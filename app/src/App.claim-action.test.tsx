@@ -428,4 +428,24 @@ describe("wording and states", () => {
       "alice.qrl is already registered.",
     );
   });
+
+  it("keeps the disabled button while a claim runs and the name went to another account", async () => {
+    const chain = new MockChain();
+    const request = chain.request.bind(chain);
+    vi.spyOn(chain, "request").mockImplementation((args) =>
+      args.method === "qrl_sendTransaction" ? new Promise(() => undefined) : request(args),
+    );
+    await mount(controllerConfig, true, chain);
+    await search();
+    await waitFor(() => {
+      expect(actionButtons()[0]?.hasAttribute("disabled")).toBe(false);
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Claim name" }));
+    await screen.findByRole("button", { name: "Claim in progress..." });
+    chain.seed("alice", OTHER);
+    fireEvent.click(screen.getByRole("button", { name: "Refresh names" }));
+    await screen.findByText("Registered", { selector: "dd" });
+    expect(actionButtons().map((b) => b.textContent)).toEqual(["Claim in progress..."]);
+    expect(actionButtons()[0]?.hasAttribute("disabled")).toBe(true);
+  });
 });
