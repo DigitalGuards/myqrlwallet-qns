@@ -1271,12 +1271,7 @@ export function App({
             className="w-full mt-5"
             aria-describedby={summaryShown ? "claim-summary" : undefined}
             disabled={
-              !canClaim ||
-              !search.setup ||
-              !walletReady ||
-              claiming ||
-              pending !== null ||
-              !network.ready
+              !search.setup || !walletReady || claiming || pending !== null || !network.ready
             }
             onClick={() => {
               void claim();
