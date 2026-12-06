@@ -48,20 +48,25 @@ export function useNameState(
   active.current = context;
   const mounted = useRef(true);
   const request = useRef(0);
-  // The controller's setting is the same for every name on a network: one read serves the
-  // searches of the next minutes. A failed read and an answer that is not a 64-byte boolean
-  // are forgotten, so the next search reads again.
+  // The controller's setting is the same for every name on a network, so one read serves the
+  // searches of the next minutes. It is read at "latest": a read at the search's own block
+  // would differ for every search and could not be kept. The connected plan reads it again at
+  // that block before anything is signed. An answer is kept only when it is a 64-byte boolean
+  // and the network check that follows the read has passed. A failed read and any other
+  // answer are forgotten, so the next search reads again. A change of network or record
+  // starts with nothing kept.
   const controllerReads = useMemo(() => {
-    const kept = new Map<string, { until: number; answer: Promise<unknown> }>();
-    const cached: RpcProvider = {
+    const kept = new Map<string, { until: number; answer: Promise<unknown>; checked: boolean }>();
+    const reader: RpcProvider = {
       request: (args) => {
-        const key = JSON.stringify([args.method, args.params]);
+        const key = `${config.chainId}:${JSON.stringify([args.method, args.params])}`;
         const held = kept.get(key);
-        if (held && held.until > Date.now()) return held.answer;
+        if (held?.checked && held.until > Date.now()) return held.answer;
         const answer = provider.request(args);
-        kept.set(key, { until: Date.now() + CONTROLLER_READ_TTL_MS, answer });
+        const entry = { until: Date.now() + CONTROLLER_READ_TTL_MS, answer, checked: false };
+        kept.set(key, entry);
         const forget = () => {
-          if (kept.get(key)?.answer === answer) kept.delete(key);
+          if (kept.get(key) === entry) kept.delete(key);
         };
         answer.then((value) => {
           if (typeof value !== "string" || !/^0x0{127}[01]$/.test(value)) forget();
@@ -69,8 +74,11 @@ export function useNameState(
         return answer;
       },
     };
-    return cached;
-  }, [provider]);
+    const confirm = () => {
+      for (const entry of kept.values()) entry.checked = true;
+    };
+    return { reader, confirm };
+  }, [provider, config]);
   const selected = useRef<{ input: string | null; node: string | null; requestId: number }>({
     input: null,
     node: null,
@@ -146,7 +154,7 @@ export function useNameState(
           try {
             controllerState = await readControllerState(name, {
               config,
-              provider: controllerReads,
+              provider: controllerReads.reader,
             });
           } catch {
             // The step list for a signed-in claim is read again once a wallet connects.
@@ -154,6 +162,7 @@ export function useNameState(
           }
         }
         await assertNetwork(provider, config);
+        controllerReads.confirm();
         if (!current()) return null;
         const result = {
           name,
