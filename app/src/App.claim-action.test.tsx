@@ -3,9 +3,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   ACCOUNT,
   config as plainConfig,
+  CONTROLLER,
   controllerConfig,
   MockChain,
 } from "../../sdk/src/__tests__/mockProvider";
+import type { NetworkConfig } from "@qns/sdk";
 import { selector } from "../../sdk/src/abi";
 import { App } from "./App";
 import { resolveSite } from "./site";
@@ -24,10 +26,8 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-type Record = typeof controllerConfig;
-
 async function mount(
-  record: Record,
+  record: NetworkConfig,
   connected: boolean,
   chain = new MockChain(),
   dedicated = false,
@@ -65,6 +65,11 @@ async function search(value = "alice") {
   await screen.findByText("Availability");
 }
 
+function must<T>(value: T | null | undefined): T {
+  if (value === null || value === undefined) throw new Error("Expected the element to exist");
+  return value;
+}
+
 const stepHeadings = () => screen.queryAllByText(/^Step \d of \d$/).map((item) => item.textContent);
 const summary = () => document.querySelector(".claim-summary")?.textContent;
 const actionButtons = () =>
@@ -76,7 +81,7 @@ const actionButtons = () =>
         "Claim name",
         "Claim in progress...",
         "Complete name setup",
-      ].includes(button.textContent),
+      ].includes(button.textContent ?? ""),
     );
 
 describe("the plan before a wallet is connected", () => {
@@ -146,7 +151,7 @@ describe("the plan before a wallet is connected", () => {
         call.data === selector("primaryEnabled()") &&
         "to" in call &&
         typeof call.to === "string" &&
-        call.to.toLowerCase() === controllerConfig.contracts.QRLRegistrarController.toLowerCase()
+        call.to.toLowerCase() === CONTROLLER.toLowerCase()
       )
         reads();
       return request(args);
@@ -165,15 +170,15 @@ describe("the action block", () => {
     await search();
     const blocks = document.querySelectorAll(".claim-action");
     expect(blocks).toHaveLength(1);
-    const block = blocks[0] as HTMLElement;
+    const block = must(blocks[0]);
     expect(block.querySelectorAll('input[type="checkbox"]')).toHaveLength(1);
     expect(document.querySelectorAll('input[type="checkbox"]')).toHaveLength(1);
     expect(actionButtons()).toHaveLength(1);
     expect(block.contains(actionButtons()[0] ?? null)).toBe(true);
     expect(block.textContent).toContain("alice.qrl is available.");
     expect(block.textContent).toContain("1 wallet approval remaining.");
-    const field = document.getElementById("name") as HTMLElement;
-    const details = document.querySelector(".search-result") as HTMLElement;
+    const field = must(document.getElementById("name"));
+    const details = must(document.querySelector(".search-result"));
     expect(field.compareDocumentPosition(block) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(block.compareDocumentPosition(details) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
@@ -188,16 +193,12 @@ describe("the action block", () => {
   });
 
   it("moves under the big name on a wide dedicated page and stays one block", async () => {
-    vi.stubGlobal(
-      "matchMedia",
-      (query: string) =>
-        ({
-          matches: true,
-          media: query,
-          addEventListener: () => undefined,
-          removeEventListener: () => undefined,
-        }) as unknown as MediaQueryList,
-    );
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: true,
+      media: query,
+      addEventListener: () => undefined,
+      removeEventListener: () => undefined,
+    }));
     await mount(controllerConfig, false, new MockChain(), true);
     await search();
     const blocks = document.querySelectorAll(".claim-action");
@@ -210,7 +211,7 @@ describe("the action block", () => {
   it("stays after the search field on a narrow dedicated page", async () => {
     await mount(controllerConfig, false, new MockChain(), true);
     await search();
-    const block = document.querySelector(".claim-action") as HTMLElement;
+    const block = must(document.querySelector(".claim-action"));
     expect(block.closest("#register")).not.toBeNull();
     expect(actionButtons()).toHaveLength(1);
   });

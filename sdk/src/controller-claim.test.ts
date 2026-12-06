@@ -436,7 +436,7 @@ describe("the controller state without an account", () => {
     const chain = new MockChain();
     expect(await readControllerState("alice", { config, provider: chain })).toBeNull();
     expect(
-      await readControllerState("ab--cd", { config: controllerConfig, provider: chain }),
+      await readControllerState("a".repeat(64), { config: controllerConfig, provider: chain }),
     ).toBeNull();
   });
 
