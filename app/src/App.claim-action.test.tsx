@@ -6,6 +6,7 @@ import {
   CONTROLLER,
   controllerConfig,
   MockChain,
+  OTHER,
 } from "../../sdk/src/__tests__/mockProvider";
 import type { NetworkConfig } from "@qns/sdk";
 import { selector } from "../../sdk/src/abi";
@@ -283,5 +284,68 @@ describe("the button label and state", () => {
     });
     expect(actionButtons()[0]?.textContent).toBe("Claim name");
     expect(actionButtons()[0]?.hasAttribute("disabled")).toBe(true);
+  });
+});
+
+describe("states that offer nothing to claim", () => {
+  it("shows no approvals count for a finished name", async () => {
+    await mount(controllerConfig, true);
+    await search();
+    await waitFor(() => {
+      expect(actionButtons()[0]?.hasAttribute("disabled")).toBe(false);
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Claim name" }));
+    await screen.findByText("alice.qrl is ready. It resolves to your address.");
+    expect(document.querySelector(".claim-action")?.textContent).not.toMatch(
+      /approvals? remaining/,
+    );
+  });
+
+  it("shows the sentence and no button for a name of another account", async () => {
+    const chain = new MockChain();
+    chain.seed("alice", OTHER);
+    await mount(controllerConfig, true, chain);
+    await search();
+    expect(document.querySelector(".claim-action")?.textContent).toContain(
+      "alice.qrl is already registered.",
+    );
+    expect(actionButtons()).toHaveLength(0);
+  });
+
+  it("shows no button for a registered name without a wallet", async () => {
+    const chain = new MockChain();
+    chain.seed("alice", OTHER);
+    await mount(controllerConfig, false, chain);
+    await search();
+    expect(actionButtons()).toHaveLength(0);
+  });
+
+  it("reads the controller setting again after an answer that is not a boolean", async () => {
+    const chain = new MockChain();
+    const reads = vi.fn();
+    const request = chain.request.bind(chain);
+    vi.spyOn(chain, "request").mockImplementation((args) => {
+      const call = Array.isArray(args.params) ? args.params[0] : undefined;
+      if (
+        args.method === "qrl_call" &&
+        typeof call === "object" &&
+        call !== null &&
+        "data" in call &&
+        call.data === selector("primaryEnabled()") &&
+        "to" in call &&
+        typeof call.to === "string" &&
+        call.to.toLowerCase() === CONTROLLER.toLowerCase()
+      ) {
+        reads();
+        if (reads.mock.calls.length === 1) return Promise.resolve("0x");
+      }
+      return request(args);
+    });
+    await mount(controllerConfig, false, chain);
+    await search("alice");
+    expect(stepHeadings()).toHaveLength(4);
+    await search("bobby");
+    expect(reads).toHaveBeenCalledTimes(2);
+    expect(stepHeadings()).toEqual(["Step 1 of 1"]);
   });
 });

@@ -1241,9 +1241,10 @@ export function App({
   );
 
   const summaryShown = deployed && (Boolean(showProgress) || !search || !wallet.account);
-  const approvalsLeft = approvalPlan
-    ? remainingApprovals(approvalPlan, claiming ? updates : [])
-    : null;
+  const approvalsLeft =
+    showApprovals && approvalPlan
+      ? remainingApprovals(approvalPlan, claiming ? updates : [])
+      : null;
   const tickBox = showApprovals && approvalPlan && (
     <>
       <label className="checkbox-label">
@@ -1264,7 +1265,8 @@ export function App({
   );
   const claimButton = search
     ? wallet.account
-      ? !setupComplete(search.setup, primary) && (
+      ? canClaim &&
+        !setupComplete(search.setup, primary) && (
           <button
             className="w-full mt-5"
             aria-describedby={summaryShown ? "claim-summary" : undefined}

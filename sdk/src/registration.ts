@@ -381,8 +381,7 @@ export function controllerPlan(
 }
 
 /**
- * The controller state of a name, which depends on the network and the name and not on an
- * account: a listed controller, a label it takes. Null when the step-by-step flow applies. The
+ * The controller state of a name, which depends on the network and the name only: a listed controller, a label it takes. Null when the step-by-step flow applies. The
  * caller has already found the name free.
  */
 export async function readControllerState(

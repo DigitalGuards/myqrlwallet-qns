@@ -274,7 +274,6 @@ it("G search without a wallet on a controller network adds one read", async () =
   fireEvent.click(screen.getByRole("button", { name: "Search" }));
   await flush(10_000);
   expect((document.body.textContent ?? "").includes("1 wallet approval")).toBe(true);
-  expect(total("G-search-1")).toBeLessThanOrEqual(25);
   phase = "G-search-2";
   fireEvent.change(screen.getByLabelText("Name"), { target: { value: "bobby" } });
   fireEvent.click(screen.getByRole("button", { name: "Search" }));
@@ -283,6 +282,7 @@ it("G search without a wallet on a controller network adds one read", async () =
     true,
   );
   // The controller setting is kept: the second search reads no more than the first.
-  expect(total("G-search-2")).toBeLessThanOrEqual(total("G-search-1"));
+  expect(total("G-search-1")).toBe(4);
+  expect(total("G-search-2")).toBe(3);
   expect(maxInflight).toBeLessThanOrEqual(2);
 });

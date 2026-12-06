@@ -49,7 +49,8 @@ export function useNameState(
   const mounted = useRef(true);
   const request = useRef(0);
   // The controller's setting is the same for every name on a network: one read serves the
-  // searches of the next minutes. A failed read is read again.
+  // searches of the next minutes. A failed read and an answer that is not a 64-byte boolean
+  // are forgotten, so the next search reads again.
   const controllerReads = useMemo(() => {
     const kept = new Map<string, { until: number; answer: Promise<unknown> }>();
     const cached: RpcProvider = {
@@ -59,9 +60,12 @@ export function useNameState(
         if (held && held.until > Date.now()) return held.answer;
         const answer = provider.request(args);
         kept.set(key, { until: Date.now() + CONTROLLER_READ_TTL_MS, answer });
-        answer.catch(() => {
+        const forget = () => {
           if (kept.get(key)?.answer === answer) kept.delete(key);
-        });
+        };
+        answer.then((value) => {
+          if (typeof value !== "string" || !/^0x0{127}[01]$/.test(value)) forget();
+        }, forget);
         return answer;
       },
     };
