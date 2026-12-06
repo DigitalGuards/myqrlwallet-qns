@@ -1458,8 +1458,8 @@ export function App({
         </div>
         <div className="workspace">
           <div className="main-column">
-            <section id="register" className="panel" aria-labelledby="register-title">
-              <div className="register-top" ref={claimCard}>
+            <section id="register-panel" className="panel" aria-labelledby="register-title">
+              <div id="register" className="register-top" ref={claimCard}>
                 <div className="section-heading">
                   <p className="eyebrow">{site.dedicated ? "REGISTER" : "01 / REGISTER"}</p>
                   <h2 id="register-title">Find your .qrl name</h2>

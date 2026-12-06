@@ -186,11 +186,11 @@ html[data-site="dotqrl"] {
   margin: 0;
   padding: 40px 0;
 }
-[data-site="dotqrl"] #register {
+[data-site="dotqrl"] #register-panel {
   border-top: 0;
   padding-top: 8px;
 }
-[data-site="dotqrl"] #register .section-heading {
+[data-site="dotqrl"] #register-panel .section-heading {
   position: absolute;
   width: 1px;
   height: 1px;
@@ -216,7 +216,7 @@ html[data-site="dotqrl"] {
   color: var(--q-muted);
   font-size: 14px;
 }
-[data-site="dotqrl"] #register form > label {
+[data-site="dotqrl"] #register-panel form > label {
   position: absolute;
   width: 1px;
   height: 1px;
@@ -473,7 +473,7 @@ html[data-site="dotqrl"] {
   grid-row: 1;
   padding-bottom: 20px;
 }
-[data-site="dotqrl"] .hero #register {
+[data-site="dotqrl"] .hero #register-panel {
   grid-column: 1;
   grid-row: 2;
 }
@@ -484,7 +484,7 @@ html[data-site="dotqrl"] {
   [data-site="dotqrl"] .hero.page {
     grid-template-rows: auto auto 1fr;
   }
-  [data-site="dotqrl"] .hero #register {
+  [data-site="dotqrl"] .hero #register-panel {
     display: contents;
   }
   [data-site="dotqrl"] .hero .register-top {
@@ -508,7 +508,7 @@ html[data-site="dotqrl"] {
     margin-top: 40px;
   }
 }
-[data-site="dotqrl"] .hero .main-column > section:not(#register) {
+[data-site="dotqrl"] .hero .main-column > section:not(#register-panel) {
   grid-column: 1 / -1;
 }
 [data-site="dotqrl"] .hero .intro h1 {
@@ -672,7 +672,7 @@ html[data-site="dotqrl"] {
   [data-site="dotqrl"] .hero.page {
     grid-template-columns: minmax(0, 1fr);
   }
-  [data-site="dotqrl"] .hero #register {
+  [data-site="dotqrl"] .hero #register-panel {
     display: flex;
     flex-direction: column;
   }
@@ -688,9 +688,12 @@ html[data-site="dotqrl"] {
   [data-site="dotqrl"] .hero .register-rest {
     order: 2;
   }
+  /* The figure sits where it did when it followed the panel: below the panel's own bottom
+     padding, which it now precedes. */
   [data-site="dotqrl"] .hero .hero-motif {
     order: 3;
-    margin-top: 28px;
+    margin-top: 68px;
+    margin-bottom: -40px;
   }
   [data-site="dotqrl"] .how ol {
     grid-template-columns: minmax(0, 1fr);

@@ -203,7 +203,7 @@ describe("the action block", () => {
     await search();
     const block = must(document.querySelector(".claim-action"));
     const details = must(document.querySelector(".search-result"));
-    expect(block.closest("#register")).not.toBeNull();
+    expect(block.closest("#register-panel")).not.toBeNull();
     expect(block.compareDocumentPosition(details) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     // The tab order: the field, Search, the tick box, the button.
     const order = [
@@ -221,11 +221,19 @@ describe("the action block", () => {
     expect(actionButtons()).toHaveLength(1);
   });
 
+  it("keeps the Register link target on a part that has a box", async () => {
+    await mount(controllerConfig, false, new MockChain(), true);
+    const target = must(document.getElementById("register"));
+    expect(target.classList.contains("register-top")).toBe(true);
+    expect(document.querySelector('a[href="#register"]')).not.toBeNull();
+    expect(target.querySelector("#name")).not.toBeNull();
+  });
+
   it("stays after the search field on a narrow dedicated page", async () => {
     await mount(controllerConfig, false, new MockChain(), true);
     await search();
     const block = must(document.querySelector(".claim-action"));
-    expect(block.closest("#register")).not.toBeNull();
+    expect(block.closest("#register-panel")).not.toBeNull();
     expect(actionButtons()).toHaveLength(1);
   });
 });
