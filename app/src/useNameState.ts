@@ -56,7 +56,11 @@ export function useNameState(
   // failed read and any other answer are forgotten, so the next search reads again. A change
   // of network or record starts with nothing kept.
   const controllerReads = useMemo(() => {
-    type Kept = { until: number; answer: Promise<unknown>; checked: boolean };
+    interface Kept {
+      until: number;
+      answer: Promise<unknown>;
+      checked: boolean;
+    }
     const kept = new Map<string, Kept>();
     // One session per search. It confirms only the reads it started.
     const session = () => {
