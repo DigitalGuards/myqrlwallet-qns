@@ -1215,7 +1215,7 @@ export function App({
     connected: wallet.account !== null,
     searching,
     searchError,
-    taken: search !== null && search !== undefined && search.owner !== null && !owned,
+    taken: Boolean(search?.owner) && !owned,
     ...(search && !search.setup && !tracked && searchPlan ? { plan: searchPlan } : {}),
     // The plan that ran stays on screen with its results. A one-transaction claim would
     // otherwise be drawn as the five steps of a name that is already owned.
@@ -1263,7 +1263,7 @@ export function App({
   );
   const claimButton = search
     ? wallet.account
-      ? (canClaim || claiming) &&
+      ? (Boolean(canClaim) || claiming) &&
         !setupComplete(search.setup, primary) && (
           <button
             className="w-full mt-5"

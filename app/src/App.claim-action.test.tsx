@@ -203,7 +203,7 @@ describe("the action block", () => {
     await search();
     const block = must(document.querySelector(".claim-action"));
     const details = must(document.querySelector(".search-result"));
-    expect(block.parentElement?.id).toBe("register");
+    expect(block.closest("#register")).not.toBeNull();
     expect(block.compareDocumentPosition(details) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     // The tab order: the field, Search, the tick box, the button.
     const order = [

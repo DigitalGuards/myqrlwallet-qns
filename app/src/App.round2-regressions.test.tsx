@@ -246,5 +246,5 @@ it("counts one remaining approval when only the address needs repair", async () 
     registrationTransaction("alice", ACCOUNT, "address", config).data,
   ]);
   expect(advertised).toBe("1 remaining");
-  expect(summary).toBe("Set up alice.qrl: 1 wallet approvals remaining.");
+  expect(summary).toBe("Set up alice.qrl: 1 wallet approval remaining.");
 });
