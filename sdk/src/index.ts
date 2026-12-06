@@ -27,6 +27,8 @@ export {
   registrationName,
   registrationSteps,
   registrationPlan,
+  controllerPlan,
+  readControllerState,
   isStepComplete,
   claimCallData,
   controllerAcceptsLabel,

@@ -271,21 +271,27 @@ function progressFor({
     ? `${name} is ready. It resolves to your address${state?.complete.primary ? " and is your primary name" : ""}.`
     : running || updates.length > 0
       ? `Claiming ${name}: ${done} of ${steps.length} ${oneStepClaim && steps.length === 1 ? "step" : "steps"} done, ${nextStepMessage(current?.update, done === steps.length, running)}.`
-      : plan
-        ? `Set up ${name}: ${remainingApprovals(plan)} wallet ${oneStepClaim && remainingApprovals(plan) === 1 ? "approval" : "approvals"} remaining.`
-        : searchError
-          ? "Check the error below and search again."
-          : searching
-            ? `Reading ${name}...`
-            : name && !connected
-              ? `Connect your wallet to see the approvals ${name} needs.`
-              : "Search for a name to see the steps.";
+      : plan && !connected
+        ? `Claim ${name}: ${remainingApprovals(plan)} wallet ${oneStepClaim && remainingApprovals(plan) === 1 ? "approval" : "approvals"}. Connect your wallet to start.`
+        : plan
+          ? `Set up ${name}: ${remainingApprovals(plan)} wallet ${oneStepClaim && remainingApprovals(plan) === 1 ? "approval" : "approvals"} remaining.`
+          : searchError
+            ? "Check the error below and search again."
+            : searching
+              ? `Reading ${name}...`
+              : name && !connected
+                ? `Connect your wallet to see the approvals ${name} needs.`
+                : "Search for a name to see the steps.";
   return { steps, progress, current, ready, summary };
 }
 
-export function ClaimSummary(props: ClaimProgressProps & { quiet?: boolean }) {
+export function ClaimSummary(props: ClaimProgressProps & { quiet?: boolean; id?: string }) {
   return (
-    <p className={props.quiet ? "claim-summary quiet" : "claim-summary"} role="status">
+    <p
+      id={props.id}
+      className={props.quiet ? "claim-summary quiet" : "claim-summary"}
+      role="status"
+    >
       {progressFor(props).summary}
     </p>
   );

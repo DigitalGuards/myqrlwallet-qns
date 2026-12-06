@@ -1,3 +1,4 @@
+import { createPortal } from "react-dom";
 import {
   lazy,
   Suspense,
@@ -20,6 +21,7 @@ import {
   registerName,
   registrationName,
   registrationPlan,
+  controllerPlan,
   type RegistrationPlan,
   requireContract,
   resolveName,
@@ -52,6 +54,7 @@ import { About, HowItWorks, SiteFooter, WhereItWorks } from "./SiteSections";
 import { figureLabel, HeroFigure } from "./Hero";
 import type { SiteIdentity } from "./site";
 import { useNameState, type NameResult } from "./useNameState";
+import { useWideHero } from "./useWideHero";
 import {
   ClaimProgress,
   ClaimSummary,
@@ -236,6 +239,8 @@ export function App({
   const [networkRevision, setNetworkRevision] = useState(0);
   const [walletError, setWalletError] = useState<string | null>(null);
   const [walletReady, setWalletReady] = useState(false);
+  const [actionSlot, setActionSlot] = useState<HTMLElement | null>(null);
+  const wideHero = useWideHero(site.dedicated);
   const [input, setInput] = useState("");
   /**
    * Every path that puts a name into the field comes through here. The dedicated site draws
@@ -1163,7 +1168,12 @@ export function App({
   }
   const owned = search?.owner !== null && search?.owner === wallet.account;
   const canClaim = search && (search.available || owned);
-  const searchPlan = search?.setup ? registrationPlan(search.setup, primary) : null;
+  // Without an account the plan still follows from the network and the name.
+  const searchPlan = search?.setup
+    ? registrationPlan(search.setup, primary)
+    : search?.controller
+      ? controllerPlan(search.controller, primary)
+      : null;
   const approvalPlan = claiming ? flow?.plan : searchPlan;
   const showApprovals = claiming || (canClaim && !setupComplete(search.setup, primary));
   const deployed = isDeployed(config);
@@ -1208,6 +1218,7 @@ export function App({
     connected: wallet.account !== null,
     searching,
     searchError,
+    ...(search && !search.setup && !tracked && searchPlan ? { plan: searchPlan } : {}),
     // The plan that ran stays on screen with its results. A one-transaction claim would
     // otherwise be drawn as the five steps of a name that is already owned.
     ...(flow?.plan && (claiming || (tracked === flow && updates.length > 0 && ranClaim(flow.plan)))
@@ -1216,40 +1227,102 @@ export function App({
   };
 
   const approvalDetails = showApprovals && (
-    <>
-      <dl>
-        <Row label={site.registrationRow.label}>{site.registrationRow.value}</Row>
-        {approvalPlan && (
-          <>
-            <Row label="Network fee">Each approval costs a small fee in Quanta.</Row>
-            <Row label="Wallet approvals">
-              {remainingApprovals(approvalPlan, claiming ? updates : [])} remaining
-            </Row>
-          </>
-        )}
-      </dl>
+    <dl>
+      <Row label={site.registrationRow.label}>{site.registrationRow.value}</Row>
       {approvalPlan && (
         <>
-          <label className="checkbox-label">
-            <input
-              type="checkbox"
-              checked={primary}
-              disabled={claiming || pending !== null || checkingPending}
-              onChange={(event) => {
-                setPrimary(event.target.checked);
-                setFlow(null);
-                setUpdateState(null);
-              }}
-            />
-            <span>Use as my primary name</span>
-          </label>
-          <p className="muted text-sm">
-            Your primary name appears when someone looks up your address.
-          </p>
+          <Row label="Network fee">Each approval costs a small fee in Quanta.</Row>
+          <Row label="Wallet approvals">
+            {remainingApprovals(approvalPlan, claiming ? updates : [])} remaining
+          </Row>
         </>
       )}
+    </dl>
+  );
+
+  const summaryShown = deployed && (Boolean(showProgress) || !search || !wallet.account);
+  const approvalsLeft = approvalPlan
+    ? remainingApprovals(approvalPlan, claiming ? updates : [])
+    : null;
+  const tickBox = showApprovals && approvalPlan && (
+    <>
+      <label className="checkbox-label">
+        <input
+          type="checkbox"
+          checked={primary}
+          disabled={claiming || pending !== null || checkingPending}
+          onChange={(event) => {
+            setPrimary(event.target.checked);
+            setFlow(null);
+            setUpdateState(null);
+          }}
+        />
+        <span>Use as my primary name</span>
+      </label>
+      <p className="muted text-sm">Your primary name appears when someone looks up your address.</p>
     </>
   );
+  const claimButton = search
+    ? wallet.account
+      ? !setupComplete(search.setup, primary) && (
+          <button
+            className="w-full mt-5"
+            aria-describedby={summaryShown ? "claim-summary" : undefined}
+            disabled={
+              !canClaim ||
+              !search.setup ||
+              !walletReady ||
+              claiming ||
+              pending !== null ||
+              !network.ready
+            }
+            onClick={() => {
+              void claim();
+            }}
+          >
+            {claiming ? "Claim in progress..." : owned ? "Complete name setup" : "Claim name"}
+          </button>
+        )
+      : canClaim && (
+          <button
+            className="w-full mt-5"
+            aria-describedby={summaryShown ? "claim-summary" : undefined}
+            onClick={() => {
+              setPicker(true);
+            }}
+          >
+            Connect wallet to claim
+          </button>
+        )
+    : null;
+  /** The one place that holds what decides a claim: the tick box and the button. */
+  const claimActionBlock =
+    search || tickBox ? (
+      <div className="claim-action" role="group" aria-label="Claim this name">
+        {search && (
+          <p className="claim-action-status">
+            {search.available
+              ? `${search.name} is available.`
+              : owned
+                ? `${search.name} is registered to you.`
+                : `${search.name} is already registered.`}
+          </p>
+        )}
+        {tickBox}
+        {claimButton}
+        {approvalsLeft !== null && (
+          <p className="muted text-sm claim-action-count">
+            {approvalsLeft} wallet {approvalsLeft === 1 ? "approval" : "approvals"} remaining.
+          </p>
+        )}
+      </div>
+    ) : null;
+  // On a wide dedicated page the block sits under the big name. It is one element: it moves
+  // there and back with the screen width.
+  const claimAction =
+    claimActionBlock && wideHero && actionSlot
+      ? createPortal(claimActionBlock, actionSlot)
+      : claimActionBlock;
 
   const walletNeedsAttention =
     Boolean(wallet.error) ||
@@ -1394,7 +1467,6 @@ export function App({
             </p>
           )}
         </div>
-        {site.dedicated && <HeroFigure label={shownLabel} />}
         <div className="workspace">
           <div className="main-column">
             <section
@@ -1408,8 +1480,12 @@ export function App({
                 <h2 id="register-title">Find your .qrl name</h2>
                 <p>Use letters, numbers and hyphens.</p>
               </div>
-              {deployed && (Boolean(showProgress) || !search || !wallet.account) && (
-                <ClaimSummary {...progress} quiet={site.dedicated && !search && !showProgress} />
+              {summaryShown && (
+                <ClaimSummary
+                  {...progress}
+                  id="claim-summary"
+                  quiet={site.dedicated && !search && !showProgress}
+                />
               )}
               {!deployed && (
                 <Message>
@@ -1457,6 +1533,7 @@ export function App({
                 </div>
               </form>
               {searchError && <Message error>{searchError}</Message>}
+              {claimAction}
               {!search && approvalDetails}
               {search && (
                 <div className="search-result">
@@ -1475,39 +1552,6 @@ export function App({
                     )}
                   </dl>
                   {approvalDetails}
-                  {wallet.account
-                    ? !setupComplete(search.setup, primary) && (
-                        <button
-                          className="w-full mt-5"
-                          disabled={
-                            !canClaim ||
-                            !search.setup ||
-                            !walletReady ||
-                            claiming ||
-                            pending !== null ||
-                            !network.ready
-                          }
-                          onClick={() => {
-                            void claim();
-                          }}
-                        >
-                          {claiming
-                            ? "Claim in progress..."
-                            : owned
-                              ? "Complete name setup"
-                              : "Claim name"}
-                        </button>
-                      )
-                    : canClaim && (
-                        <button
-                          className="w-full mt-5"
-                          onClick={() => {
-                            setPicker(true);
-                          }}
-                        >
-                          Connect wallet to claim
-                        </button>
-                      )}
                 </div>
               )}
               {showProgress && (
@@ -1644,6 +1688,12 @@ export function App({
                 </div>
               )}
             </section>
+            {site.dedicated && (
+              <div className="hero-side">
+                <HeroFigure label={shownLabel} />
+                <div className="claim-action-slot" ref={setActionSlot} />
+              </div>
+            )}
             {site.dedicated && !search && !searching && !searchError && !showProgress && (
               <HowItWorks />
             )}
