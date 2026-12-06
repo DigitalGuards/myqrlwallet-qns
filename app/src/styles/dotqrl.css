@@ -477,12 +477,18 @@ html[data-site="dotqrl"] {
   grid-column: 1;
   grid-row: 2;
 }
-[data-site="dotqrl"] .hero .hero-motif {
+[data-site="dotqrl"] .hero .hero-side {
   grid-column: 2;
   grid-row: 1 / span 2;
   align-self: start;
   margin-top: 72px;
   min-width: 0;
+}
+[data-site="dotqrl"] .hero .claim-action-slot:empty {
+  display: none;
+}
+[data-site="dotqrl"] .hero .claim-action-slot .claim-action {
+  margin-top: 40px;
 }
 [data-site="dotqrl"] .hero .main-column > section:not(#register) {
   grid-column: 1 / -1;
@@ -648,7 +654,7 @@ html[data-site="dotqrl"] {
   [data-site="dotqrl"] .hero.page {
     grid-template-columns: minmax(0, 1fr);
   }
-  [data-site="dotqrl"] .hero .hero-motif {
+  [data-site="dotqrl"] .hero .hero-side {
     grid-column: 1;
     grid-row: 3;
     align-self: start;

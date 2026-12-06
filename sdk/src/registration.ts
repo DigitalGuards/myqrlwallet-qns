@@ -363,18 +363,48 @@ export function isStepComplete(
 }
 
 /**
+ * The plan of the one-transaction claim. The primary step follows only when the controller
+ * cannot set the primary name itself; `primaryRequired` is the account's own need for it and
+ * is true when no account is known.
+ */
+export function controllerPlan(
+  controller: ControllerState,
+  primary: boolean,
+  primaryRequired = true,
+): RegistrationPlan {
+  return [
+    { step: "claim", required: true },
+    ...(primary && !controller.primaryEnabled
+      ? [{ step: "primary" as const, required: primaryRequired }]
+      : []),
+  ];
+}
+
+/**
+ * The controller state of a name, which depends on the network and the name only: a listed controller, a label it takes. Null when the step-by-step flow applies. The
+ * caller has already found the name free.
+ */
+export async function readControllerState(
+  input: string,
+  context: RegistrationContext,
+  block = "latest",
+): Promise<ControllerState | null> {
+  const controllerAt = controllerAddress(context.config);
+  if (controllerAt === null || !controllerAcceptsLabel(registrationName(input).label)) return null;
+  return {
+    primaryEnabled: decodeBool(
+      await call(context.provider, controllerAt, "primaryEnabled()", "", block),
+    ),
+  };
+}
+
+/**
  * The ordered plan is shared by the approval count, progress display and executor. A free name
  * on a network with a claim controller takes one step, plus the primary step when the
  * controller cannot set the primary name itself. Every other case takes the five steps.
  */
 export function registrationPlan(state: RegistrationState, primary: boolean): RegistrationPlan {
-  if (state.controller)
-    return [
-      { step: "claim", required: true },
-      ...(primary && !state.controller.primaryEnabled
-        ? [{ step: "primary" as const, required: state.required.primary }]
-        : []),
-    ];
+  if (state.controller) return controllerPlan(state.controller, primary, state.required.primary);
   return registrationSteps
     .filter((step) => step !== "primary" || primary)
     .map((step) => ({ step, required: state.required[step] }));

@@ -9,7 +9,9 @@ import {
   checkRegistrationTransaction,
   claimCallData,
   controllerAcceptsLabel,
+  controllerPlan,
   isStepComplete,
+  readControllerState,
   readRegistrationState,
   registerName,
   registrationName,
@@ -411,5 +413,43 @@ describe("a saved claim after the record stopped listing the controller", () => 
     chain.addresses.set(registrationName("alice").node, ACCOUNT);
     chain.spellings.set(registrationName("alice").node, "alice.qrl");
     expect(await checkRegistrationTransaction("alice", ACCOUNT, saved, context)).toBe("confirmed");
+  });
+});
+
+describe("the controller state without an account", () => {
+  it("reads the primary setting for a label the controller takes", async () => {
+    const chain = new MockChain();
+    expect(
+      await readControllerState("alice", { config: controllerConfig, provider: chain }),
+    ).toEqual({
+      primaryEnabled: true,
+    });
+    chain.primaryGrant = false;
+    expect(
+      await readControllerState("alice", { config: controllerConfig, provider: chain }),
+    ).toEqual({
+      primaryEnabled: false,
+    });
+  });
+
+  it("is null without a listed controller or for a label it refuses", async () => {
+    const chain = new MockChain();
+    expect(await readControllerState("alice", { config, provider: chain })).toBeNull();
+    expect(
+      await readControllerState("a".repeat(64), { config: controllerConfig, provider: chain }),
+    ).toBeNull();
+  });
+
+  it("plans one step, and the primary step when the controller cannot set it", () => {
+    expect(controllerPlan({ primaryEnabled: true }, true)).toEqual([
+      { step: "claim", required: true },
+    ]);
+    expect(controllerPlan({ primaryEnabled: false }, false)).toEqual([
+      { step: "claim", required: true },
+    ]);
+    expect(controllerPlan({ primaryEnabled: false }, true)).toEqual([
+      { step: "claim", required: true },
+      { step: "primary", required: true },
+    ]);
   });
 });

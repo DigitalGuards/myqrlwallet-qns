@@ -263,3 +263,26 @@ it("F one-step claim with 60 s blocks needs fewer reads than five steps", async 
   expect(total("F-claim")).toBeLessThanOrEqual(130);
   expect(maxInflight).toBeLessThanOrEqual(2);
 });
+
+it("G search without a wallet on a controller network adds one read", async () => {
+  phase = "G0";
+  const chain = new Big();
+  await mountApp(chain, false, controllerRecord);
+  await flush(5_000);
+  phase = "G-search-1";
+  fireEvent.change(screen.getByLabelText("Name"), { target: { value: "alice" } });
+  fireEvent.click(screen.getByRole("button", { name: "Search" }));
+  await flush(10_000);
+  expect((document.body.textContent ?? "").includes("1 wallet approval")).toBe(true);
+  phase = "G-search-2";
+  fireEvent.change(screen.getByLabelText("Name"), { target: { value: "bobby" } });
+  fireEvent.click(screen.getByRole("button", { name: "Search" }));
+  await flush(10_000);
+  expect((document.body.textContent ?? "").includes("Claim bobby.qrl: 1 wallet approval")).toBe(
+    true,
+  );
+  // The controller setting is kept: the second search reads no more than the first.
+  expect(total("G-search-1")).toBe(4);
+  expect(total("G-search-2")).toBe(3);
+  expect(maxInflight).toBeLessThanOrEqual(2);
+});

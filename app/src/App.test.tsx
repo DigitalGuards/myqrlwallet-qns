@@ -144,9 +144,7 @@ describe("registration page", () => {
       await screen.findByText("Registered", { selector: "dd" });
       expect(screen.getByText(OTHER, { selector: "dd" })).toBeDefined();
       expect(screen.queryByText("Available", { selector: "dd" })).toBeNull();
-      const claimButton = screen.getByRole("button", { name: "Claim name" });
-      expect(claimButton.hasAttribute("disabled")).toBe(true);
-      fireEvent.click(claimButton);
+      expect(screen.queryByRole("button", { name: "Claim name" })).toBeNull();
       expect(chain.sent).toHaveLength(failure === "reverted" ? 1 : 0);
       expect(readPendingClaim(config, ACCOUNT)).toBeNull();
     },
@@ -160,9 +158,7 @@ describe("registration page", () => {
     await screen.findByText("Registered", { selector: "dd" });
     expect(screen.getByText(OTHER, { selector: "dd" })).toBeDefined();
     expect(screen.queryByText("Available", { selector: "dd" })).toBeNull();
-    const claimButton = screen.getByRole("button", { name: "Claim name" });
-    expect(claimButton.hasAttribute("disabled")).toBe(true);
-    fireEvent.click(claimButton);
+    expect(screen.queryByRole("button", { name: "Claim name" })).toBeNull();
     expect(chain.sent).toHaveLength(0);
     expect(chain.calls.some((request) => request.method === "qrl_sendTransaction")).toBe(false);
     expect(readPendingClaim(config, ACCOUNT)).toBeNull();
@@ -193,7 +189,7 @@ describe("registration page", () => {
     fireEvent.click(screen.getByRole("button", { name: "Search" }));
     await screen.findByText("Registered", { selector: "dd" });
     expect(screen.getByText(OTHER, { selector: "dd" })).toBeDefined();
-    expect(screen.getByRole("button", { name: "Claim name" }).hasAttribute("disabled")).toBe(true);
+    expect(screen.queryByRole("button", { name: "Claim name" })).toBeNull();
     expect(chain.sent).toHaveLength(1);
   });
   it("keeps a delayed failure refresh out of a new account's search", async () => {

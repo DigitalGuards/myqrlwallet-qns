@@ -4,8 +4,10 @@ import {
   isAvailable,
   isDeployed,
   nameOwner,
+  readControllerState,
   readRegistrationState,
   registrationName,
+  type ControllerState,
   type NetworkConfig,
   type RegistrationState,
   type RpcProvider,
@@ -20,7 +22,16 @@ export interface NameResult {
   available: boolean;
   owner: string | null;
   setup: RegistrationState | null;
+  /**
+   * The one-transaction claim for a free name: a listed controller and a label it takes. It
+   * does not depend on the wallet, so it is known before one is connected. Null when the
+   * step-by-step flow applies or the name is not free.
+   */
+  controller: ControllerState | null;
 }
+
+/** How long the page keeps the controller's primary-name setting for one network. */
+const CONTROLLER_READ_TTL_MS = 5 * 60_000;
 
 /** All displayed ownership comes from refreshName, including recovery and wallet changes. */
 export function useNameState(
@@ -37,6 +48,29 @@ export function useNameState(
   active.current = context;
   const mounted = useRef(true);
   const request = useRef(0);
+  // The controller's setting is the same for every name on a network: one read serves the
+  // searches of the next minutes. A failed read and an answer that is not a 64-byte boolean
+  // are forgotten, so the next search reads again.
+  const controllerReads = useMemo(() => {
+    const kept = new Map<string, { until: number; answer: Promise<unknown> }>();
+    const cached: RpcProvider = {
+      request: (args) => {
+        const key = JSON.stringify([args.method, args.params]);
+        const held = kept.get(key);
+        if (held && held.until > Date.now()) return held.answer;
+        const answer = provider.request(args);
+        kept.set(key, { until: Date.now() + CONTROLLER_READ_TTL_MS, answer });
+        const forget = () => {
+          if (kept.get(key)?.answer === answer) kept.delete(key);
+        };
+        answer.then((value) => {
+          if (typeof value !== "string" || !/^0x0{127}[01]$/.test(value)) forget();
+        }, forget);
+        return answer;
+      },
+    };
+    return cached;
+  }, [provider]);
   const selected = useRef<{ input: string | null; node: string | null; requestId: number }>({
     input: null,
     node: null,
@@ -105,6 +139,20 @@ export function useNameState(
           account !== null && (owner === null || owner === account)
             ? await readRegistrationState(name, account, { config, provider: snapshot })
             : null;
+        // Without an account the plan still follows from the network and the name.
+        const free = available && owner === null;
+        let controllerState: ControllerState | null = setup?.controller ?? null;
+        if (setup === null && account === null && free) {
+          try {
+            controllerState = await readControllerState(name, {
+              config,
+              provider: controllerReads,
+            });
+          } catch {
+            // The step list for a signed-in claim is read again once a wallet connects.
+            controllerState = null;
+          }
+        }
         await assertNetwork(provider, config);
         if (!current()) return null;
         const result = {
@@ -114,6 +162,7 @@ export function useNameState(
           available: available && owner === null,
           owner,
           setup,
+          controller: controllerState,
         };
         setState({ context, result, error: null, readErrorName: null, loading: false });
         return result;
@@ -129,7 +178,7 @@ export function useNameState(
         return null;
       }
     },
-    [config, provider, controller, revision, context],
+    [config, provider, controller, controllerReads, revision, context],
   );
 
   useEffect(() => {

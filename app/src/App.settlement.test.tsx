@@ -117,8 +117,7 @@ async function expectOwner(name: string, owner: string, account: string) {
       section.getByText(owner === account ? "Owned by you" : "Registered", { selector: "dd" }),
     ).toBeDefined();
   });
-  if (owner !== account)
-    expect(section.getByRole("button", { name: "Claim name" }).hasAttribute("disabled")).toBe(true);
+  if (owner !== account) expect(section.queryByRole("button", { name: "Claim name" })).toBeNull();
 }
 
 describe("claim settlement after wallet changes", () => {

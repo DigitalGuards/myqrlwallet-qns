@@ -247,6 +247,17 @@ input[type="checkbox"] {
   width: 18px;
   height: 18px;
 }
+.claim-action {
+  margin-top: 20px;
+}
+.claim-action-status {
+  margin: 0;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.claim-action-count {
+  margin: 8px 0 0;
+}
 .search-result {
   margin-top: 25px;
   border-top: 1px solid var(--color-border);
