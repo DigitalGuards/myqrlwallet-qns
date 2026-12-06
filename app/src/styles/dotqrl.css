@@ -489,7 +489,10 @@ html[data-site="dotqrl"] {
 /* Wide: the register panel has no box of its own, so its three parts take places in the page
    grid. The big name and the claim block share one column cell, the block directly under the
    name whatever its height. In the document the block follows the search form. */
-@media (width > 800px) {
+/* The wide and the narrow layout meet at 801 px. The narrow query ends at 800.98px so that a
+   fractional width (browser zoom) falls into one of them; both use the plain syntax that every
+   browser reads. */
+@media (min-width: 801px) {
   [data-site="dotqrl"] .hero.page {
     grid-template-rows: auto auto 1fr;
   }
@@ -678,7 +681,7 @@ html[data-site="dotqrl"] {
   color: var(--q-on-accent);
 }
 
-@media (width <= 800px) {
+@media (max-width: 800.98px) {
   [data-site="dotqrl"] .hero.page {
     grid-template-columns: minmax(0, 1fr);
   }
