@@ -1,4 +1,3 @@
-import { createPortal } from "react-dom";
 import {
   lazy,
   Suspense,
@@ -54,10 +53,10 @@ import { About, HowItWorks, SiteFooter, WhereItWorks } from "./SiteSections";
 import { figureLabel, HeroFigure } from "./Hero";
 import type { SiteIdentity } from "./site";
 import { useNameState, type NameResult } from "./useNameState";
-import { useWideHero } from "./useWideHero";
 import {
   ClaimProgress,
   ClaimSummary,
+  approvalCount,
   remainingApprovals,
   setupComplete,
   transactionOutcomes,
@@ -239,8 +238,6 @@ export function App({
   const [networkRevision, setNetworkRevision] = useState(0);
   const [walletError, setWalletError] = useState<string | null>(null);
   const [walletReady, setWalletReady] = useState(false);
-  const [actionSlot, setActionSlot] = useState<HTMLElement | null>(null);
-  const wideHero = useWideHero(site.dedicated);
   const [input, setInput] = useState("");
   /**
    * Every path that puts a name into the field comes through here. The dedicated site draws
@@ -315,7 +312,7 @@ export function App({
   const [recoveryHash, setRecoveryHash] = useState("");
   const operation = useRef<AbortController | null>(null);
   const claimLock = useRef(false);
-  const claimCard = useRef<HTMLElement>(null);
+  const claimCard = useRef<HTMLDivElement>(null);
   const [names, setNames] = useState<OwnedName[]>([]);
   const [namesLoading, setNamesLoading] = useState(false);
   const [namesError, setNamesError] = useState<string | null>(null);
@@ -1218,6 +1215,7 @@ export function App({
     connected: wallet.account !== null,
     searching,
     searchError,
+    taken: Boolean(search?.owner) && !owned,
     ...(search && !search.setup && !tracked && searchPlan ? { plan: searchPlan } : {}),
     // The plan that ran stays on screen with its results. A one-transaction claim would
     // otherwise be drawn as the five steps of a name that is already owned.
@@ -1265,7 +1263,7 @@ export function App({
   );
   const claimButton = search
     ? wallet.account
-      ? canClaim &&
+      ? (Boolean(canClaim) || claiming) &&
         !setupComplete(search.setup, primary) && (
           <button
             className="w-full mt-5"
@@ -1293,7 +1291,7 @@ export function App({
         )
     : null;
   /** The one place that holds what decides a claim: the tick box and the button. */
-  const claimActionBlock =
+  const claimAction =
     search || tickBox ? (
       <div className="claim-action" role="group" aria-label="Claim this name">
         {search && (
@@ -1309,17 +1307,11 @@ export function App({
         {claimButton}
         {approvalsLeft !== null && (
           <p className="muted text-sm claim-action-count">
-            {approvalsLeft} wallet {approvalsLeft === 1 ? "approval" : "approvals"} remaining.
+            {approvalCount(approvalsLeft)} remaining.
           </p>
         )}
       </div>
     ) : null;
-  // On a wide dedicated page the block sits under the big name. It is one element: it moves
-  // there and back with the screen width.
-  const claimAction =
-    claimActionBlock && wideHero && actionSlot
-      ? createPortal(claimActionBlock, actionSlot)
-      : claimActionBlock;
 
   const walletNeedsAttention =
     Boolean(wallet.error) ||
@@ -1466,231 +1458,229 @@ export function App({
         </div>
         <div className="workspace">
           <div className="main-column">
-            <section
-              ref={claimCard}
-              id="register"
-              className="panel"
-              aria-labelledby="register-title"
-            >
-              <div className="section-heading">
-                <p className="eyebrow">{site.dedicated ? "REGISTER" : "01 / REGISTER"}</p>
-                <h2 id="register-title">Find your .qrl name</h2>
-                <p>Use letters, numbers and hyphens.</p>
-              </div>
-              {summaryShown && (
-                <ClaimSummary
-                  {...progress}
-                  id="claim-summary"
-                  quiet={site.dedicated && !search && !showProgress}
-                />
-              )}
-              {!deployed && (
-                <Message>
-                  QNS deployment is pending on this network. Search and registration will open when
-                  it is ready.
-                </Message>
-              )}
-              {deployed && !network.ready && !network.error && (
-                <Message>Checking the QNS deployment...</Message>
-              )}
-              {network.error && (
-                <>
-                  <Message error>{network.error}</Message>
-                  <button
-                    className="text-button"
-                    onClick={() => {
-                      setNetworkRevision((value) => value + 1);
-                      void refreshName();
-                    }}
-                  >
-                    Retry network check
-                  </button>
-                </>
-              )}
-              <form
-                onSubmit={(event) => {
-                  void searchName(event);
-                }}
-              >
-                <label htmlFor="name">Name</label>
-                <div className="search-controls">
-                  {site.dedicated ? (
-                    <div className="name-field">
-                      {nameInput}
-                      <span className="name-suffix" aria-hidden="true">
-                        .qrl
-                      </span>
-                    </div>
-                  ) : (
-                    nameInput
-                  )}
-                  <button disabled={!network.ready || searching || claiming || !input}>
-                    {searching ? "Searching..." : "Search"}
-                  </button>
+            <section id="register-panel" className="panel" aria-labelledby="register-title">
+              <div id="register" className="register-top" ref={claimCard}>
+                <div className="section-heading">
+                  <p className="eyebrow">{site.dedicated ? "REGISTER" : "01 / REGISTER"}</p>
+                  <h2 id="register-title">Find your .qrl name</h2>
+                  <p>Use letters, numbers and hyphens.</p>
                 </div>
-              </form>
-              {searchError && <Message error>{searchError}</Message>}
-              {claimAction}
-              {!search && approvalDetails}
-              {search && (
-                <div className="search-result">
-                  <dl>
-                    <Row label="Name">{search.name}</Row>
-                    <Row label="Availability">
-                      {search.available ? "Available" : owned ? "Owned by you" : "Registered"}
-                    </Row>
-                    {search.owner && (
-                      <Row label="Owner" mono>
-                        {search.owner}
-                      </Row>
-                    )}
-                    {search.setup?.resolverStatus === "unusable" && (
-                      <Row label="Records">Resolver not usable</Row>
-                    )}
-                  </dl>
-                  {approvalDetails}
-                </div>
-              )}
-              {showProgress && (
-                <ClaimProgress
-                  {...progress}
-                  walletLink={claiming ? controller.approvalLink() : null}
-                  checkLink={claiming && wallet.checking ? controller.approvalLink() : null}
-                  computerRelay={claiming && wallet.transport === "relay" && !controller.onPhone()}
-                  onStop={
-                    claiming &&
-                    wallet.transport === "relay" &&
-                    (wallet.checking || updates.some((u) => u.status === "approval"))
-                      ? stopWaiting
-                      : undefined
-                  }
-                />
-              )}
-              {claimError && (
-                <>
-                  {claimError.scope.node !== selection.node && (
-                    <p className="muted text-sm">Claim update for {claimError.scope.name}</p>
-                  )}
-                  <Message error>{claimError.message}</Message>
-                </>
-              )}
-              {pending && !claiming && (
-                <div className="pending">
+                {summaryShown && (
+                  <ClaimSummary
+                    {...progress}
+                    id="claim-summary"
+                    quiet={site.dedicated && !search && !showProgress}
+                  />
+                )}
+                {!deployed && (
                   <Message>
-                    Check the pending transaction for {pending.name} before continuing.
+                    QNS deployment is pending on this network. Search and registration will open
+                    when it is ready.
                   </Message>
-                  {pending.update.hash && (
-                    <a
-                      href={explorerTxUrl(site.explorerTxBase, pending.update.hash)}
-                      target="_blank"
-                      rel="noreferrer"
+                )}
+                {deployed && !network.ready && !network.error && (
+                  <Message>Checking the QNS deployment...</Message>
+                )}
+                {network.error && (
+                  <>
+                    <Message error>{network.error}</Message>
+                    <button
+                      className="text-button"
+                      onClick={() => {
+                        setNetworkRevision((value) => value + 1);
+                        void refreshName();
+                      }}
                     >
-                      View transaction
-                    </a>
-                  )}
-                  {pending.trackedHash && (
-                    <a
-                      href={explorerTxUrl(site.explorerTxBase, pending.trackedHash)}
-                      target="_blank"
-                      rel="noreferrer"
+                      Retry network check
+                    </button>
+                  </>
+                )}
+                <form
+                  onSubmit={(event) => {
+                    void searchName(event);
+                  }}
+                >
+                  <label htmlFor="name">Name</label>
+                  <div className="search-controls">
+                    {site.dedicated ? (
+                      <div className="name-field">
+                        {nameInput}
+                        <span className="name-suffix" aria-hidden="true">
+                          .qrl
+                        </span>
+                      </div>
+                    ) : (
+                      nameInput
+                    )}
+                    <button disabled={!network.ready || searching || claiming || !input}>
+                      {searching ? "Searching..." : "Search"}
+                    </button>
+                  </div>
+                </form>
+                {searchError && <Message error>{searchError}</Message>}
+              </div>
+              <div className="register-side">
+                {site.dedicated && <HeroFigure label={shownLabel} />}
+                {claimAction}
+              </div>
+              <div className="register-rest">
+                {!search && approvalDetails}
+                {search && (
+                  <div className="search-result">
+                    <dl>
+                      <Row label="Name">{search.name}</Row>
+                      <Row label="Availability">
+                        {search.available ? "Available" : owned ? "Owned by you" : "Registered"}
+                      </Row>
+                      {search.owner && (
+                        <Row label="Owner" mono>
+                          {search.owner}
+                        </Row>
+                      )}
+                      {search.setup?.resolverStatus === "unusable" && (
+                        <Row label="Records">Resolver not usable</Row>
+                      )}
+                    </dl>
+                    {approvalDetails}
+                  </div>
+                )}
+                {showProgress && (
+                  <ClaimProgress
+                    {...progress}
+                    walletLink={claiming ? controller.approvalLink() : null}
+                    checkLink={claiming && wallet.checking ? controller.approvalLink() : null}
+                    computerRelay={
+                      claiming && wallet.transport === "relay" && !controller.onPhone()
+                    }
+                    onStop={
+                      claiming &&
+                      wallet.transport === "relay" &&
+                      (wallet.checking || updates.some((u) => u.status === "approval"))
+                        ? stopWaiting
+                        : undefined
+                    }
+                  />
+                )}
+                {claimError && (
+                  <>
+                    {claimError.scope.node !== selection.node && (
+                      <p className="muted text-sm">Claim update for {claimError.scope.name}</p>
+                    )}
+                    <Message error>{claimError.message}</Message>
+                  </>
+                )}
+                {pending && !claiming && (
+                  <div className="pending">
+                    <Message>
+                      Check the pending transaction for {pending.name} before continuing.
+                    </Message>
+                    {pending.update.hash && (
+                      <a
+                        href={explorerTxUrl(site.explorerTxBase, pending.update.hash)}
+                        target="_blank"
+                        rel="noreferrer"
+                      >
+                        View transaction
+                      </a>
+                    )}
+                    {pending.trackedHash && (
+                      <a
+                        href={explorerTxUrl(site.explorerTxBase, pending.trackedHash)}
+                        target="_blank"
+                        rel="noreferrer"
+                      >
+                        View tracked transaction
+                      </a>
+                    )}
+                    {((pending.update.hash === "" ? undefined : pending.update.hash) ??
+                      pending.trackedHash) && (
+                      <button
+                        className="secondary mt-4 w-full"
+                        disabled={checkingPending}
+                        onClick={() => {
+                          void recoverPending();
+                        }}
+                      >
+                        {checkingPending ? "Checking..." : "Check confirmation"}
+                      </button>
+                    )}
+                    <p className="muted text-sm">
+                      You can check the name directly after a cancellation or speed-up, or enter the
+                      transaction hash from wallet activity.
+                    </p>
+                    <label htmlFor="recovery-hash" className="mt-4">
+                      Transaction hash
+                    </label>
+                    <input
+                      id="recovery-hash"
+                      value={recoveryHash}
+                      onChange={(event) => {
+                        setRecoveryHash(event.target.value);
+                      }}
+                      placeholder="0x..."
+                    />
+                    <button
+                      className="secondary mt-4 w-full"
+                      disabled={checkingPending || !/^0x[0-9a-fA-F]{64}$/.test(recoveryHash)}
+                      onClick={() => {
+                        const next = { ...pending, trackedHash: recoveryHash };
+                        setPending(next);
+                        savePendingClaim(config, next);
+                      }}
                     >
-                      View tracked transaction
-                    </a>
-                  )}
-                  {((pending.update.hash === "" ? undefined : pending.update.hash) ??
-                    pending.trackedHash) && (
+                      Track transaction
+                    </button>
                     <button
                       className="secondary mt-4 w-full"
                       disabled={checkingPending}
                       onClick={() => {
-                        void recoverPending();
+                        void recoverPending(true);
                       }}
                     >
-                      {checkingPending ? "Checking..." : "Check confirmation"}
+                      Re-check name state
                     </button>
-                  )}
-                  <p className="muted text-sm">
-                    You can check the name directly after a cancellation or speed-up, or enter the
-                    transaction hash from wallet activity.
-                  </p>
-                  <label htmlFor="recovery-hash" className="mt-4">
-                    Transaction hash
-                  </label>
-                  <input
-                    id="recovery-hash"
-                    value={recoveryHash}
-                    onChange={(event) => {
-                      setRecoveryHash(event.target.value);
-                    }}
-                    placeholder="0x..."
-                  />
-                  <button
-                    className="secondary mt-4 w-full"
-                    disabled={checkingPending || !/^0x[0-9a-fA-F]{64}$/.test(recoveryHash)}
-                    onClick={() => {
-                      const next = { ...pending, trackedHash: recoveryHash };
-                      setPending(next);
-                      savePendingClaim(config, next);
-                    }}
-                  >
-                    Track transaction
-                  </button>
-                  <button
-                    className="secondary mt-4 w-full"
-                    disabled={checkingPending}
-                    onClick={() => {
-                      void recoverPending(true);
-                    }}
-                  >
-                    Re-check name state
-                  </button>
-                  <p className="muted text-sm">
-                    Discarding browser state leaves submitted transactions on the network. Cancel an
-                    outstanding approval in your wallet before retrying.
-                  </p>
-                  {unsent === claimScope(pending).requestId && stoppedOpen && (
-                    <button
-                      className="mt-4 w-full"
-                      disabled={checkingPending}
-                      onClick={() => {
-                        controller.reloadPage();
-                      }}
-                    >
-                      Reload this page
-                    </button>
-                  )}
-                  {unsent === claimScope(pending).requestId && !stoppedOpen && (
-                    <>
-                      {controller.requestStillOpen(pending.update.requestId) && (
-                        <p className="muted text-sm">
-                          If your wallet still shows the earlier request, reject it there first.
-                        </p>
-                      )}
+                    <p className="muted text-sm">
+                      Discarding browser state leaves submitted transactions on the network. Cancel
+                      an outstanding approval in your wallet before retrying.
+                    </p>
+                    {unsent === claimScope(pending).requestId && stoppedOpen && (
                       <button
                         className="mt-4 w-full"
                         disabled={checkingPending}
-                        onClick={discardPending}
+                        onClick={() => {
+                          controller.reloadPage();
+                        }}
                       >
-                        Claim again
+                        Reload this page
                       </button>
-                    </>
-                  )}
-                  <button
-                    className="text-button mt-4"
-                    disabled={checkingPending}
-                    onClick={discardPending}
-                  >
-                    Discard pending state
-                  </button>
-                </div>
-              )}
-            </section>
-            {site.dedicated && (
-              <div className="hero-side">
-                <HeroFigure label={shownLabel} />
-                <div className="claim-action-slot" ref={setActionSlot} />
+                    )}
+                    {unsent === claimScope(pending).requestId && !stoppedOpen && (
+                      <>
+                        {controller.requestStillOpen(pending.update.requestId) && (
+                          <p className="muted text-sm">
+                            If your wallet still shows the earlier request, reject it there first.
+                          </p>
+                        )}
+                        <button
+                          className="mt-4 w-full"
+                          disabled={checkingPending}
+                          onClick={discardPending}
+                        >
+                          Claim again
+                        </button>
+                      </>
+                    )}
+                    <button
+                      className="text-button mt-4"
+                      disabled={checkingPending}
+                      onClick={discardPending}
+                    >
+                      Discard pending state
+                    </button>
+                  </div>
+                )}
               </div>
-            )}
+            </section>
             {site.dedicated && !search && !searching && !searchError && !showProgress && (
               <HowItWorks />
             )}

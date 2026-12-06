@@ -73,6 +73,11 @@ export function setupComplete(
   );
 }
 
+/** "1 wallet approval", "2 wallet approvals". */
+export function approvalCount(count: number): string {
+  return `${count} wallet ${count === 1 ? "approval" : "approvals"}`;
+}
+
 export function remainingApprovals(
   plan: RegistrationPlan,
   updates: readonly TransactionUpdate[] = [],
@@ -200,6 +205,8 @@ interface ClaimProgressProps {
   connected?: boolean;
   searching?: boolean;
   searchError?: string | null;
+  /** The searched name is registered to an account. */
+  taken?: boolean;
   /** Explorer transaction page up to the hash. Defaults to the build's site. */
   explorerTxBase?: string;
   /** Address that brings the wallet app forward, set only on a phone with a relay wallet. */
@@ -233,6 +240,7 @@ function progressFor({
   connected = false,
   searching = false,
   searchError = null,
+  taken = false,
 }: ClaimProgressProps) {
   const plan = suppliedPlan ?? (state ? registrationPlan(state, primary) : null);
   const entries =
@@ -272,16 +280,18 @@ function progressFor({
     : running || updates.length > 0
       ? `Claiming ${name}: ${done} of ${steps.length} ${oneStepClaim && steps.length === 1 ? "step" : "steps"} done, ${nextStepMessage(current?.update, done === steps.length, running)}.`
       : plan && !connected
-        ? `Claim ${name}: ${remainingApprovals(plan)} wallet ${oneStepClaim && remainingApprovals(plan) === 1 ? "approval" : "approvals"}. Connect your wallet to start.`
+        ? `Claim ${name}: ${approvalCount(remainingApprovals(plan))}. Connect your wallet to start.`
         : plan
-          ? `Set up ${name}: ${remainingApprovals(plan)} wallet ${oneStepClaim && remainingApprovals(plan) === 1 ? "approval" : "approvals"} remaining.`
+          ? `Set up ${name}: ${approvalCount(remainingApprovals(plan))} remaining.`
           : searchError
             ? "Check the error below and search again."
             : searching
               ? `Reading ${name}...`
-              : name && !connected
-                ? `Connect your wallet to see the approvals ${name} needs.`
-                : "Search for a name to see the steps.";
+              : name && !connected && taken
+                ? `${name} is registered. Connect your wallet if it is yours.`
+                : name && !connected
+                  ? `Connect your wallet to see the approvals ${name} needs.`
+                  : "Search for a name to see the steps.";
   return { steps, progress, current, ready, summary };
 }
 

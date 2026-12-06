@@ -8,13 +8,15 @@ import {
   MockChain,
   OTHER,
 } from "../../sdk/src/__tests__/mockProvider";
-import type { NetworkConfig } from "@qns/sdk";
+import { registrationName, type NetworkConfig } from "@qns/sdk";
 import { selector } from "../../sdk/src/abi";
 import { App } from "./App";
 import { resolveSite } from "./site";
 import { savePendingClaim } from "./storage";
+import { TestWallet } from "./__tests__/mockWallet";
 import { WalletController } from "./wallet";
 
+const scrollIntoView = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "scrollIntoView");
 beforeEach(() => {
   localStorage.clear();
   Object.defineProperty(HTMLElement.prototype, "scrollIntoView", {
@@ -23,6 +25,9 @@ beforeEach(() => {
   });
 });
 afterEach(() => {
+  if (scrollIntoView)
+    Object.defineProperty(HTMLElement.prototype, "scrollIntoView", scrollIntoView);
+  else Reflect.deleteProperty(HTMLElement.prototype, "scrollIntoView");
   cleanup();
   vi.unstubAllGlobals();
 });
@@ -193,27 +198,42 @@ describe("the action block", () => {
     expect(document.getElementById(id ?? "")?.textContent).toBe(summary());
   });
 
-  it("moves under the big name on a wide dedicated page and stays one block", async () => {
-    vi.stubGlobal("matchMedia", (query: string) => ({
-      matches: true,
-      media: query,
-      addEventListener: () => undefined,
-      removeEventListener: () => undefined,
-    }));
+  it("comes before the details in the document on a dedicated page, whatever the width", async () => {
     await mount(controllerConfig, false, new MockChain(), true);
     await search();
-    const blocks = document.querySelectorAll(".claim-action");
-    expect(blocks).toHaveLength(1);
-    expect(blocks[0]?.closest(".hero-side")).not.toBeNull();
-    expect(document.querySelectorAll('input[type="checkbox"]')).toHaveLength(1);
+    const block = must(document.querySelector(".claim-action"));
+    const details = must(document.querySelector(".search-result"));
+    expect(block.closest("#register-panel")).not.toBeNull();
+    expect(block.compareDocumentPosition(details) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // The tab order: the field, Search, the tick box, the button.
+    const order = [
+      document.getElementById("name"),
+      screen.getByRole("button", { name: "Search" }),
+      screen.getByLabelText("Use as my primary name"),
+      ...actionButtons(),
+    ];
+    for (let i = 1; i < order.length; i++)
+      expect(
+        must(order[i - 1]).compareDocumentPosition(must(order[i])) &
+          Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+    expect(document.querySelectorAll(".claim-action")).toHaveLength(1);
     expect(actionButtons()).toHaveLength(1);
+  });
+
+  it("keeps the Register link target on a part that has a box", async () => {
+    await mount(controllerConfig, false, new MockChain(), true);
+    const target = must(document.getElementById("register"));
+    expect(target.classList.contains("register-top")).toBe(true);
+    expect(document.querySelector('a[href="#register"]')).not.toBeNull();
+    expect(target.querySelector("#name")).not.toBeNull();
   });
 
   it("stays after the search field on a narrow dedicated page", async () => {
     await mount(controllerConfig, false, new MockChain(), true);
     await search();
     const block = must(document.querySelector(".claim-action"));
-    expect(block.closest("#register")).not.toBeNull();
+    expect(block.closest("#register-panel")).not.toBeNull();
     expect(actionButtons()).toHaveLength(1);
   });
 });
@@ -347,5 +367,85 @@ describe("states that offer nothing to claim", () => {
     await search("bobby");
     expect(reads).toHaveBeenCalledTimes(2);
     expect(stepHeadings()).toEqual(["Step 1 of 1"]);
+  });
+});
+
+describe("wording and states", () => {
+  it("says one wallet approval in the singular for a step-by-step plan", async () => {
+    const chain = new MockChain();
+    const parsed = registrationName("alice");
+    chain.seed("alice", ACCOUNT);
+    chain.resolvers.set(parsed.node, plainConfig.contracts.QRLPublicResolver ?? "");
+    chain.addresses.set(parsed.node, ACCOUNT);
+    await mount(plainConfig, true, chain);
+    await search();
+    await screen.findByText("Set up alice.qrl: 1 wallet approval remaining.");
+    expect(document.querySelector(".claim-action")?.textContent).toContain(
+      "1 wallet approval remaining.",
+    );
+  });
+
+  it("says a registered name is registered when no wallet is connected", async () => {
+    const chain = new MockChain();
+    chain.seed("alice", OTHER);
+    await mount(controllerConfig, false, chain);
+    await search();
+    expect(summary()).toBe("alice.qrl is registered. Connect your wallet if it is yours.");
+  });
+
+  it("offers no claim to the new account when the name went to the old one during a claim", async () => {
+    const wallet = new TestWallet();
+    const send = wallet.request.bind(wallet);
+    vi.spyOn(wallet, "request").mockImplementation((args) =>
+      args.method === "qrl_sendTransaction" ? new Promise(() => undefined) : send(args),
+    );
+    const controller = new WalletController(controllerConfig);
+    render(<App config={controllerConfig} provider={wallet} controller={controller} />);
+    await act(() =>
+      controller.connectExtension({
+        id: "com.qrlwallet.extension",
+        name: "MyQRLWallet Extension",
+        provider: wallet,
+      }),
+    );
+    await screen.findByText("Ready");
+    await search();
+    await waitFor(() => {
+      expect(actionButtons()[0]?.hasAttribute("disabled")).toBe(false);
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Claim name" }));
+    await screen.findByRole("button", { name: "Claim in progress..." });
+    wallet.seed("alice", ACCOUNT);
+    await act(async () => {
+      wallet.accounts = [OTHER];
+      wallet.emit("accountsChanged", [OTHER]);
+      await Promise.resolve();
+    });
+    await screen.findByText("Registered", { selector: "dd" });
+    // The page ends the claim of the old account when the account changes.
+    expect(actionButtons()).toHaveLength(0);
+    expect(document.querySelector(".claim-action")?.textContent).toContain(
+      "alice.qrl is already registered.",
+    );
+  });
+
+  it("keeps the disabled button while a claim runs and the name went to another account", async () => {
+    const chain = new MockChain();
+    const request = chain.request.bind(chain);
+    vi.spyOn(chain, "request").mockImplementation((args) =>
+      args.method === "qrl_sendTransaction" ? new Promise(() => undefined) : request(args),
+    );
+    await mount(controllerConfig, true, chain);
+    await search();
+    await waitFor(() => {
+      expect(actionButtons()[0]?.hasAttribute("disabled")).toBe(false);
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Claim name" }));
+    await screen.findByRole("button", { name: "Claim in progress..." });
+    chain.seed("alice", OTHER);
+    fireEvent.click(screen.getByRole("button", { name: "Refresh names" }));
+    await screen.findByText("Registered", { selector: "dd" });
+    expect(actionButtons().map((b) => b.textContent)).toEqual(["Claim in progress..."]);
+    expect(actionButtons()[0]?.hasAttribute("disabled")).toBe(true);
   });
 });

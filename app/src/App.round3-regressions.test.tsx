@@ -87,7 +87,7 @@ it("advertises the actual writes for a released name with retained records", asy
   ]);
   expect({ advertised, summary }).toEqual({
     advertised: "1 remaining",
-    summary: "Set up alice.qrl: 1 wallet approvals remaining.",
+    summary: "Set up alice.qrl: 1 wallet approval remaining.",
   });
 });
 

@@ -48,29 +48,48 @@ export function useNameState(
   active.current = context;
   const mounted = useRef(true);
   const request = useRef(0);
-  // The controller's setting is the same for every name on a network: one read serves the
-  // searches of the next minutes. A failed read and an answer that is not a 64-byte boolean
-  // are forgotten, so the next search reads again.
+  // The controller's setting is the same for every name on a network, so one read serves the
+  // searches of the next minutes. It is read at "latest": a read at the search's own block
+  // would differ for every search and could not be kept. The connected plan reads it again at
+  // that block before anything is signed. An answer is kept only when it is a 64-byte boolean
+  // and the network check that follows the read has passed for the search that made it. A
+  // failed read and any other answer are forgotten, so the next search reads again. A change
+  // of network or record starts with nothing kept.
   const controllerReads = useMemo(() => {
-    const kept = new Map<string, { until: number; answer: Promise<unknown> }>();
-    const cached: RpcProvider = {
-      request: (args) => {
-        const key = JSON.stringify([args.method, args.params]);
-        const held = kept.get(key);
-        if (held && held.until > Date.now()) return held.answer;
-        const answer = provider.request(args);
-        kept.set(key, { until: Date.now() + CONTROLLER_READ_TTL_MS, answer });
-        const forget = () => {
-          if (kept.get(key)?.answer === answer) kept.delete(key);
-        };
-        answer.then((value) => {
-          if (typeof value !== "string" || !/^0x0{127}[01]$/.test(value)) forget();
-        }, forget);
-        return answer;
-      },
+    interface Kept {
+      until: number;
+      answer: Promise<unknown>;
+      checked: boolean;
+    }
+    const kept = new Map<string, Kept>();
+    // One session per search. It confirms only the reads it started.
+    const session = () => {
+      const mine: Kept[] = [];
+      const reader: RpcProvider = {
+        request: (args) => {
+          const key = `${config.chainId}:${JSON.stringify([args.method, args.params])}`;
+          const held = kept.get(key);
+          if (held?.checked && held.until > Date.now()) return held.answer;
+          const answer = provider.request(args);
+          const entry = { until: Date.now() + CONTROLLER_READ_TTL_MS, answer, checked: false };
+          kept.set(key, entry);
+          mine.push(entry);
+          const forget = () => {
+            if (kept.get(key) === entry) kept.delete(key);
+          };
+          answer.then((value) => {
+            if (typeof value !== "string" || !/^0x0{127}[01]$/.test(value)) forget();
+          }, forget);
+          return answer;
+        },
+      };
+      const confirm = () => {
+        for (const entry of mine) entry.checked = true;
+      };
+      return { reader, confirm };
     };
-    return cached;
-  }, [provider]);
+    return { session };
+  }, [provider, config]);
   const selected = useRef<{ input: string | null; node: string | null; requestId: number }>({
     input: null,
     node: null,
@@ -139,6 +158,7 @@ export function useNameState(
           account !== null && (owner === null || owner === account)
             ? await readRegistrationState(name, account, { config, provider: snapshot })
             : null;
+        const reads = controllerReads.session();
         // Without an account the plan still follows from the network and the name.
         const free = available && owner === null;
         let controllerState: ControllerState | null = setup?.controller ?? null;
@@ -146,7 +166,7 @@ export function useNameState(
           try {
             controllerState = await readControllerState(name, {
               config,
-              provider: controllerReads,
+              provider: reads.reader,
             });
           } catch {
             // The step list for a signed-in claim is read again once a wallet connects.
@@ -155,6 +175,7 @@ export function useNameState(
         }
         await assertNetwork(provider, config);
         if (!current()) return null;
+        reads.confirm();
         const result = {
           name,
           node,
