@@ -20,6 +20,8 @@ export function ApprovalHint() {
     defineQrlApprovalHint();
     const el = document.createElement(QRL_APPROVAL_HINT_TAG);
     if (!(el instanceof QrlApprovalHint)) return undefined;
+    // The site follows the visitor's light or dark setting; the hint does too.
+    el.setAttribute("theme", "system");
     // The wallet follows every counted request, also one that starts while
     // another is still open; the element follows the count.
     const nameWallet = (): void => {

@@ -50,9 +50,9 @@ function connectedRelay(chain: MockChain, authorized: string = ACCOUNT) {
   return { wallet, requests, manager };
 }
 
-describe("Connect 5.5.0 transaction validation", () => {
+describe("Connect 5.6.0 transaction validation", () => {
   it("accepts every registration step through the installed provider", async () => {
-    expect(version).toBe("5.5.0");
+    expect(version).toBe("5.6.0");
     const chain = new MockChain();
     chain.confirmedNonce = 7n;
     const { wallet, requests } = connectedRelay(chain);
