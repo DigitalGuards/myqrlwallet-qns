@@ -16,6 +16,8 @@ export function PairingModal({
   useLayoutEffect(() => {
     defineQrlPairingModal();
     const element = new QrlPairingModal();
+    // The site follows the visitor's light or dark setting; the dialog does too.
+    element.setAttribute("theme", "system");
     const reset = () => {
       void wallet.pair(true);
     };

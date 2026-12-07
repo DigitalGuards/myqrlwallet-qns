@@ -7,10 +7,10 @@ Build: `VITE_SITE=dotqrl QNS_CONFIG=<config> npm run build`, with the optional `
 The policy the site is served with. It is the agreed policy plus the two connect-ui stylesheets, allowed by hash:
 
 ```
-default-src 'none'; script-src 'self'; style-src 'self' 'sha256-yneKn4QSAM3zrxsT/6J0QjUGR8QW4gqO1kuCCzMP05U=' 'sha256-O/vTYFpUegifnV15N/krOASMBrQYBiQDfEXdivIgis8='; font-src 'self'; img-src 'self' data:; connect-src 'self' https://qrlwallet.com wss://qrlwallet.com; manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; object-src 'none'
+default-src 'none'; script-src 'self'; style-src 'self' 'sha256-nzTKRZ5whs+AcngdnKPsEwNqNZwzqGApPcjAQsupxAQ=' 'sha256-qGu9PJAEE673NxYqAExTtG0dRKlg+fPtfnMmRn0+HpE='; font-src 'self'; img-src 'self' data:; connect-src 'self' https://qrlwallet.com wss://qrlwallet.com; manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; object-src 'none'
 ```
 
-Why the two hashes. `@qrlwallet/connect-ui` 0.6.1 injects one inline `<style>` element into the shadow root of its approval hint (`sha256-yneKn4QSAM3zrxsT/6J0QjUGR8QW4gqO1kuCCzMP05U=`) and one into its pairing modal (`sha256-O/vTYFpUegifnV15N/krOASMBrQYBiQDfEXdivIgis8=`). Without the hashes `style-src 'self'` blocks both (`style-src-elem inline`) and the two components render unstyled. With them, a browser run of the page, a search, a connected extension wallet, the wallet picker and the pairing modal reports zero violations.
+Why the two hashes. `@qrlwallet/connect-ui` 0.7.0 injects one inline `<style>` element into the shadow root of its approval hint (`sha256-nzTKRZ5whs+AcngdnKPsEwNqNZwzqGApPcjAQsupxAQ=`) and one into its pairing modal (`sha256-qGu9PJAEE673NxYqAExTtG0dRKlg+fPtfnMmRn0+HpE=`). Without the hashes `style-src 'self'` blocks both (`style-src-elem inline`) and the two components render unstyled. With them, a browser run of the page, a search, a connected extension wallet, the wallet picker and the pairing modal reports zero violations.
 
 The hashes change with every `@qrlwallet/connect-ui` release. `src/connect-ui-styles.test.ts` computes the hash of what the pinned package injects and fails when this note lists different ones, so a package update cannot ship with stale hashes. Update the two hashes above and the version in this paragraph, then the test passes again.
 
