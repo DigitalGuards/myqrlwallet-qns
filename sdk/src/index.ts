@@ -10,7 +10,7 @@ export {
   sha3HexAddress,
 } from "./resolver.js";
 export type { RpcProvider, QnsConfig } from "./resolver.js";
-export { canonicalAddress } from "./abi.js";
+export { canonicalAddress, isHash } from "./abi.js";
 export {
   parseNetworkConfig,
   assertNetwork,

@@ -18,8 +18,8 @@ import {
   type TrackingMode,
 } from "./__tests__/recoveryCases";
 
-const hash = `0x${"d".repeat(64)}`;
-const otherHash = `0x${"e".repeat(64)}`;
+const hash = `0x${"d".repeat(128)}`;
+const otherHash = `0x${"e".repeat(128)}`;
 const complete = { register: true, resolver: true, address: true, name: true, primary: true };
 const readyRecords: RecoveryRecords = { status: "read", state: { complete } };
 const unavailable: RecoveryRecords = {

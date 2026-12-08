@@ -19,7 +19,7 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 
-const testnet = { ...config, network: "testnet-v3-private" };
+const testnet = { ...config, network: "testnet-512" };
 const site = resolveSite("dotqrl");
 
 function extensionOf(chain: TestWallet) {

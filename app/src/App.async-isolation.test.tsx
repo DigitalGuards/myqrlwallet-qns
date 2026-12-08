@@ -45,7 +45,7 @@ it.each(["rejection", "success"] as const)(
   "keeps a late %s attached to its name after searching another name",
   async (outcome) => {
     const chain = new TestWallet();
-    const hash = `0x${"d".repeat(64)}`;
+    const hash = `0x${"d".repeat(128)}`;
     savePendingClaim(config, {
       name: "alice.qrl",
       account: ACCOUNT,
@@ -202,7 +202,7 @@ it("drops an older recovery check after the same request receives its late hash"
     }
   }
   const chain = new DelayedNonce();
-  const hash = `0x${"d".repeat(64)}`;
+  const hash = `0x${"d".repeat(128)}`;
   savePendingClaim(config, {
     name: "alice.qrl",
     account: ACCOUNT,

@@ -14,7 +14,8 @@ const REVERSE_AUTH_ERROR =
 const REVERSE_ZERO_RESOLVER_ERROR = "ReverseRegistrar: Resolver address must not be 0";
 const UINT64_MAX = (1n << 64n) - 1n;
 // IERC165, IAddrResolver, ITextResolver, IContentHashResolver, INameResolver, IVersionableResolver.
-const RESOLVER_INTERFACES = new Set(["01ffc9a7", "3b3b57de", "59d1d43c", "bc1c58d1", "691f3431", "d700ff33"]);
+// ERC-165 and the resolver profiles (addr, text, contenthash, name, recordVersions): Keccak-512 ids.
+const RESOLVER_INTERFACES = new Set(["423fc3bb", "7714d97b", "f457c9ba", "10cb9795", "0119ae68", "8f19d136"]);
 
 // Seeded model mutations for the fuzzer self-test (scripts/fuzz-qns.js
 // --self-test). Each one plants a plausible port bug in the oracle; the
@@ -331,7 +332,7 @@ class Execution {
                 this.logs.push(
                     log(
                         CONTRACTS.resolver,
-                        [EVENT_TOPICS.TextChanged, left(node), abi.leftWord(abi.keccak(Buffer.from(args[1], "utf8")))],
+                        [EVENT_TOPICS.TextChanged, left(node), abi.keccak512(Buffer.from(args[1], "utf8"))],
                         abi.encode(["string", "string"], [args[1], args[2]])
                     )
                 );
@@ -485,7 +486,7 @@ function viewOutput(state, target, fn, args) {
         case "resolver.trustedReverseRegistrar":
             return encode(r.trusted);
         case "root.supportsInterface":
-            return encode(args[0] === "01ffc9a7");
+            return encode(args[0] === "423fc3bb");
         case "resolver.supportsInterface":
             return encode(RESOLVER_INTERFACES.has(args[0]));
         default:

@@ -175,7 +175,7 @@ it.each(
     const update: TransactionUpdate = {
       step,
       status,
-      hash: `0x${"d".repeat(64)}`,
+      hash: `0x${"d".repeat(128)}`,
       ...(status === "failed" ? { message: "Transaction reverted" } : {}),
     };
     const props = {
@@ -304,7 +304,7 @@ it.each(
     const update: TransactionUpdate = {
       step: "register",
       status,
-      ...(hash ? { hash: `0x${"d".repeat(64)}` } : {}),
+      ...(hash ? { hash: `0x${"d".repeat(128)}` } : {}),
     };
     const props = {
       name: "alice.qrl",

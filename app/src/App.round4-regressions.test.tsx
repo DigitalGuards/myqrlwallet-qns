@@ -69,8 +69,8 @@ it.each([
 ])(
   "keeps the app's pending transaction after complete records ($recovery, then $finish)",
   async ({ recovery, finish }) => {
-    const earlierHash = `0x${"1".padStart(64, "0")}`;
-    const pendingHash = `0x${"2".padStart(64, "0")}`;
+    const earlierHash = `0x${"1".padStart(128, "0")}`;
+    const pendingHash = `0x${"2".padStart(128, "0")}`;
     class QueuedPrimary extends MockChain {
       firstLookup = true;
       minePending = false;

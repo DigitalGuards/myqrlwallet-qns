@@ -108,13 +108,13 @@ describe("adversarial resolver recovery", () => {
 
 describe("adversarial progress accuracy", () => {
   it("does not describe a proven unrelated transaction as awaiting the next block", async () => {
-    const hash = `0x${"d".repeat(64)}`;
+    const hash = `0x${"d".repeat(128)}`;
     class UnrelatedChain extends MockChain {
       override request(args: Parameters<MockChain["request"]>[0]): Promise<unknown> {
         if (args.method === "qrl_getTransactionReceipt")
           return Promise.resolve({
             transactionHash: hash,
-            blockHash: `0x${"c".repeat(64)}`,
+            blockHash: `0x${"c".repeat(128)}`,
             blockNumber: "0x20",
             status: "0x1",
           });
@@ -228,7 +228,7 @@ it("keeps the signing preview on the wallet request when a previous-block snapsh
   );
 });
 
-const recoveryHash = `0x${"d".repeat(64)}`;
+const recoveryHash = `0x${"d".repeat(128)}`;
 class RecoveryChain extends MockChain {
   patch: Record<string, unknown> = {};
   override request(args: Parameters<MockChain["request"]>[0]): Promise<unknown> {
@@ -236,7 +236,7 @@ class RecoveryChain extends MockChain {
     if (args.method === "qrl_getTransactionReceipt")
       return Promise.resolve({
         transactionHash: hash,
-        blockHash: `0x${"c".repeat(64)}`,
+        blockHash: `0x${"c".repeat(128)}`,
         blockNumber: "0x20",
         status: "0x1",
       });
@@ -295,7 +295,7 @@ it.each([
   expect(screen.getByText("Transaction does not match", { selector: "dd" })).toBeDefined();
   expect(screen.queryByText(/alice.qrl is ready/)).toBeNull();
   fireEvent.change(screen.getByLabelText("Transaction hash"), {
-    target: { value: `0x${"D".repeat(64)}` },
+    target: { value: `0x${"D".repeat(128)}` },
   });
   for (const choice of [
     "Check confirmation",
@@ -319,7 +319,7 @@ it.each(["Re-check name state", "Discard pending state", "Track transaction"])(
     chain.patch = { from: OTHER };
     await recoverMismatch(chain);
     if (choice === "Track transaction") {
-      const correctedHash = `0x${"e".repeat(64)}`;
+      const correctedHash = `0x${"e".repeat(128)}`;
       chain.patch = {};
       chain.seed("alice", ACCOUNT);
       fireEvent.change(screen.getByLabelText("Transaction hash"), {

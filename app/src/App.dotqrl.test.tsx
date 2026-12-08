@@ -15,7 +15,7 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 
-const testnet = { ...config, network: "testnet-v3-private" };
+const testnet = { ...config, network: "testnet-512" };
 
 const example = resolveSite("dotqrl", {
   partnerLine: "QNS is built with Example Org.",

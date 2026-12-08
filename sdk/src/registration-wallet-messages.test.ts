@@ -3,7 +3,7 @@ import { GenesisMismatchError } from "./config.js";
 import { registerName, type RegistrationOptions } from "./registration.js";
 import { ACCOUNT, config as localConfig, MockChain, OTHER } from "./__tests__/mockProvider.js";
 
-const GENESIS = `0x${"a".repeat(64)}`;
+const GENESIS = `0x${"a".repeat(128)}`;
 const config = { ...localConfig, genesisHash: GENESIS };
 
 class Chain extends MockChain {

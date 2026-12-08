@@ -1,4 +1,4 @@
-// Read-only: QNS_CONFIG=config/testnet-v3.json npm run check:powers -- --report-only
+// Read-only: QNS_CONFIG=config/testnet-512.json npm run check:powers -- --report-only
 const { Web3 } = require("@theqrl/web3");
 const { loadGovernanceConfig } = require("./lib/governance");
 const { checkPowers } = require("./lib/checkPowers");

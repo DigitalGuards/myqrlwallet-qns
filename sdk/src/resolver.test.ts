@@ -48,7 +48,7 @@ describe("QNS resolver provider compatibility", () => {
       params: [
         {
           to: REGISTRY,
-          data: `0x0178b8bf${ALICE_NODE}${"0".repeat(64)}`,
+          data: `0xca378e35${ALICE_NODE}${"0".repeat(64)}`,
         },
         "latest",
       ],
@@ -139,12 +139,12 @@ describe("QNS resolver provider compatibility", () => {
     expect(requests).toEqual([
       {
         method: "qrl_call",
-        params: [{ to: REGISTRY, data: `0x0178b8bf${ALICE_NODE}${"0".repeat(64)}` }, "latest"],
+        params: [{ to: REGISTRY, data: `0xca378e35${ALICE_NODE}${"0".repeat(64)}` }, "latest"],
       },
       {
         method: "qrl_call",
         params: [
-          { to: `Q${RESOLVER_HEX}`, data: `0x3b3b57de${ALICE_NODE}${"0".repeat(64)}` },
+          { to: `Q${RESOLVER_HEX}`, data: `0x7714d97b${ALICE_NODE}${"0".repeat(64)}` },
           "latest",
         ],
       },

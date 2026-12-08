@@ -1,8 +1,9 @@
-// Usage: QNS_CONFIG=config/testnet-v3.json npm run handoff -- --dry-run
+// Usage: QNS_CONFIG=config/testnet-512.json npm run handoff -- --dry-run
+//        QNS_CONFIG=config/testnet-512.json npm run handoff -- --execute <hash> --seed-file <path>
 const path = require("node:path");
 const fs = require("node:fs");
 const { Web3 } = require("@theqrl/web3");
-const { loadDeployerFromEnvironment } = require("./lib/loadDeployer");
+const { loadDeployerFromEnvironment, takeSeedFileArgument } = require("./lib/loadDeployer");
 const { loadGovernanceConfig } = require("./lib/governance");
 const { runHandoff } = require("./lib/handoff");
 const { printError } = require("./lib/errors");
@@ -12,12 +13,14 @@ function parseArguments(argv) {
     const hash = argv.length === 2 && argv[0] === "--execute" ? argv[1]
         : argv.length === 1 && argv[0].startsWith("--execute=") ? argv[0].slice(10) : null;
     if (hash && /^[0-9a-fA-F]{64}$/.test(hash)) return { dryRun: false, executeHash: hash.toLowerCase() };
-    throw new Error("Usage: handoff.js [--dry-run | --execute <hash> | --execute=<hash>]");
+    throw new Error("Usage: handoff.js [--dry-run | --execute <hash> | --execute=<hash>] [--seed-file <path>]");
 }
 
 async function main(argv = process.argv.slice(2)) {
     const selector = process.env.QNS_CONFIG;
-    const mode = parseArguments(argv);
+    const { seedFile, rest } = takeSeedFileArgument(argv);
+    const mode = parseArguments(rest);
+    if (seedFile !== undefined && mode.dryRun) throw new Error("Usage: --seed-file needs --execute <hash>");
     if (process.env.npm_config_dry_run === "true") {
         console.log("npm consumed --dry-run; execution is refused. Running as a dry run.");
         mode.dryRun = true;
@@ -33,11 +36,13 @@ async function main(argv = process.argv.slice(2)) {
             if (error.code !== "ENOENT") throw error;
         }
         const env = {};
-        for (const name of ["TESTNET_SEED", "QNS_PUBLIC_DEV_ACCOUNT", "QNS_PUBLIC_DEV_CHAIN_ID"]) {
+        for (const name of ["TESTNET_SEED", "QNS_DEPLOYER_SEED_FILE", "QNS_PUBLIC_DEV_ACCOUNT", "QNS_PUBLIC_DEV_CHAIN_ID"]) {
             const value = process.env[name] ?? fileEnv[name];
             if (value !== undefined) env[name] = value;
         }
-        return loadDeployerFromEnvironment(web3, { repoRoot, rpcUrl: config.rpcUrl, chainId, env });
+        return loadDeployerFromEnvironment(web3, {
+            repoRoot, rpcUrl: config.rpcUrl, chainId, genesisHash: config.genesisHash, env, seedFile,
+        });
     };
     return runHandoff({ web3, config, loadAccount, ...mode });
 }

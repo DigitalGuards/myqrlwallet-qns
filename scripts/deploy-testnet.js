@@ -2,9 +2,10 @@
 //
 // Usage:
 //   npm run compile
-//   QNS_CONFIG=config/local-qip55.json npm run deploy:testnet
+//   QNS_CONFIG=config/<record>.json npm run deploy:testnet -- --seed-file <path>
 //
-// Set TESTNET_SEED, or use QNS_PUBLIC_DEV_ACCOUNT on the local Kurtosis network.
+// The deployer's seed comes from a file (--seed-file or QNS_DEPLOYER_SEED_FILE), from
+// TESTNET_SEED, or on the local Kurtosis network from QNS_PUBLIC_DEV_ACCOUNT.
 
 const { Buffer } = require("buffer");
 const fs = require("fs");
@@ -18,7 +19,7 @@ const {
     validateDeploymentTarget,
     verifyArtifactManifest,
 } = require("./lib/hyperionArtifacts");
-const { loadDeployerFromEnvironment } = require("./lib/loadDeployer");
+const { loadDeployerFromEnvironment, takeSeedFileArgument } = require("./lib/loadDeployer");
 const { assertQrl2PQPrecompileTarget } = require("./lib/qrl2Target");
 const { assertNetworkIdentity } = require("./lib/networkIdentity");
 const { loadDeploymentConfig } = require("./lib/deploymentConfig");
@@ -136,7 +137,9 @@ function saveConfigAtomic(configPath, config) {
     }
 }
 
-async function main() {
+async function main(argv = []) {
+    const { seedFile, rest } = takeSeedFileArgument(argv);
+    if (rest.length > 0) throw new Error("Usage: deploy-testnet.js [--seed-file <path>]");
     const selector = process.env.QNS_CONFIG;
     if (typeof selector !== "string" || !selector.trim()) {
         throw new Error("Set QNS_CONFIG to an existing target network configuration");
@@ -175,6 +178,8 @@ async function main() {
         repoRoot,
         rpcUrl: config.rpcUrl,
         chainId,
+        genesisHash: config.genesisHash,
+        seedFile,
     });
     console.log(`Deployer: ${account.address}`);
     const balance = await web3.qrl.getBalance(account.address);
@@ -341,7 +346,7 @@ async function main() {
 }
 
 if (require.main === module) {
-    main().catch((err) => {
+    main(process.argv.slice(2)).catch((err) => {
         console.error("\nDeployment failed:", err.message);
         if (err.data) console.error("Data:", err.data);
         process.exit(1);

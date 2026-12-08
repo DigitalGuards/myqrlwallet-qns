@@ -251,7 +251,7 @@ describe("registration page", () => {
     savePendingClaim(config, {
       name: "alice.qrl",
       account: ACCOUNT,
-      update: { step: "register", status: "pending", hash: `0x${"1".repeat(64)}` },
+      update: { step: "register", status: "pending", hash: `0x${"1".repeat(128)}` },
     });
     await renderConnected();
     await searchName();
@@ -333,7 +333,7 @@ describe("registration page", () => {
     savePendingClaim(config, {
       name: "alice.qrl",
       account: ACCOUNT,
-      update: { step: "register", status: "unconfirmed", hash: `0x${"1".repeat(64)}` },
+      update: { step: "register", status: "unconfirmed", hash: `0x${"1".repeat(128)}` },
     });
     const { chain } = await renderConnected();
     fireEvent.click(screen.getByRole("button", { name: "Discard pending state" }));
@@ -346,7 +346,7 @@ describe("registration page", () => {
     savePendingClaim(config, {
       name: "alice.qrl",
       account: ACCOUNT,
-      update: { step: "register", status: "unconfirmed", hash: `0x${"1".repeat(64)}` },
+      update: { step: "register", status: "unconfirmed", hash: `0x${"1".repeat(128)}` },
     });
     const chain = new MockChain();
     chain.accounts = [OTHER];
@@ -359,13 +359,13 @@ describe("registration page", () => {
     });
   });
   it("rejects a recovery receipt for another account's transaction", async () => {
-    const hash = `0x${"2".repeat(64)}`;
+    const hash = `0x${"2".repeat(128)}`;
     class UnrelatedChain extends MockChain {
       override request(args: Parameters<MockChain["request"]>[0]): Promise<unknown> {
         if (args.method === "qrl_getTransactionReceipt")
           return Promise.resolve({
             transactionHash: hash,
-            blockHash: `0x${"c".repeat(64)}`,
+            blockHash: `0x${"c".repeat(128)}`,
             blockNumber: "0x20",
             status: "0x1",
           });
@@ -479,14 +479,14 @@ describe("pending claim recovery", () => {
     savePendingClaim(config, {
       name: "alice.qrl",
       account: ACCOUNT,
-      update: { step: "register", status: "unconfirmed", hash: `0x${"d".repeat(64)}` },
+      update: { step: "register", status: "unconfirmed", hash: `0x${"d".repeat(128)}` },
     });
     await renderConnected(chain);
     fireEvent.click(screen.getByRole("button", { name: "Check confirmation" }));
     await screen.findByText(
       "Confirmation is still pending. Re-check name state or discard pending state to continue.",
     );
-    expect(readPendingClaim(config, ACCOUNT)?.update.hash).toBe(`0x${"d".repeat(64)}`);
+    expect(readPendingClaim(config, ACCOUNT)?.update.hash).toBe(`0x${"d".repeat(128)}`);
     fireEvent.click(screen.getByRole("button", { name: "Discard pending state" }));
     await screen.findByText("Owned by you");
     expect(readPendingClaim(config, ACCOUNT)).toBeNull();
@@ -507,7 +507,7 @@ describe("pending claim recovery", () => {
         update: {
           step: "register",
           status: "unconfirmed",
-          hash: `0x${"d".repeat(64)}`,
+          hash: `0x${"d".repeat(128)}`,
           nonce: "0x7",
         },
       });
@@ -535,7 +535,7 @@ describe("pending claim recovery", () => {
       update: {
         step: "resolver",
         status: "unconfirmed",
-        hash: `0x${"d".repeat(64)}`,
+        hash: `0x${"d".repeat(128)}`,
         nonce: "0x0",
       },
     });
@@ -586,7 +586,7 @@ describe("pending claim recovery", () => {
   it.each(["hash", "rejection"])(
     "ignores an older request's late %s and accepts only a matching ID",
     async (kind) => {
-      const hash = `0x${"d".repeat(64)}`;
+      const hash = `0x${"d".repeat(128)}`;
       savePendingClaim(config, {
         name: "alice.qrl",
         account: ACCOUNT,
@@ -650,7 +650,7 @@ describe("pending claim recovery", () => {
       relay.emit("late_response", {
         id: "unknown-request",
         method: "qrl_sendTransaction",
-        result: `0x${"d".repeat(64)}`,
+        result: `0x${"d".repeat(128)}`,
       });
     });
     expect(readPendingClaim(config, ACCOUNT)?.update.hash).toBeUndefined();
@@ -705,7 +705,7 @@ it("keeps an old approval promise out of a newer claim with the same name and no
   const next = requests[1];
   if (!old || !next) throw new Error("Expected two approval requests");
   await act(async () => {
-    old(`0x${"d".repeat(64)}`);
+    old(`0x${"d".repeat(128)}`);
     await Promise.resolve();
   });
   expect(readPendingClaim(config, ACCOUNT)).toEqual(current);

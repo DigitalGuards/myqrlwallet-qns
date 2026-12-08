@@ -2,7 +2,7 @@
 // addresses fill a word, bytesN values are left-aligned, integers and bools
 // are right-aligned, and dynamic bytes or strings use an offset word, a length
 // word and data right-padded to a whole number of words.
-const { keccak_256 } = require("@noble/hashes/sha3.js");
+const { keccak_256, keccak_512 } = require("@noble/hashes/sha3.js");
 
 const WORD = 64;
 const utf8 = new TextEncoder();
@@ -10,13 +10,16 @@ const utf8 = new TextEncoder();
 const hex = (bytes) => Buffer.from(bytes).toString("hex");
 const fromHex = (value) => Buffer.from(value.replace(/^0x/, ""), "hex");
 const keccak = (bytes) => Buffer.from(keccak_256(bytes));
+const keccak512 = (bytes) => Buffer.from(keccak_512(bytes));
 
+// Hyperion 0.4.0: a selector is the first 4 bytes of the Keccak-512 hash of the signature, and
+// topic 0 of an event is the whole 64-byte hash, one word. Name hashes stay Keccak-256.
 function selector(signature) {
-    return keccak(utf8.encode(signature)).subarray(0, 4);
+    return keccak512(utf8.encode(signature)).subarray(0, 4);
 }
 
 function topicOfSignature(signature) {
-    return leftWord(keccak(utf8.encode(signature)));
+    return keccak512(utf8.encode(signature));
 }
 
 function leftWord(bytes) {
@@ -140,6 +143,7 @@ module.exports = {
     fromHex,
     hex,
     keccak,
+    keccak512,
     leftWord,
     selector,
     topicOfSignature,

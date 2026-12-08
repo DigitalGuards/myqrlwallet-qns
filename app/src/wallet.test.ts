@@ -131,7 +131,7 @@ describe("wallet discovery and sessions", () => {
     const controller = new WalletController(config, () => relay);
     const stop = controller.start();
     await controller.pair();
-    const hash = `0x${"1".repeat(64)}`;
+    const hash = `0x${"1".repeat(128)}`;
     controller.expectLateResponse("previous-page");
     relay.emit("late_response", {
       id: "older-request",

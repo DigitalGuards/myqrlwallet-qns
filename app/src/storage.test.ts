@@ -18,7 +18,7 @@ it("isolates pending claims by account, chain, genesis and deployment", () => {
   for (const other of [
     { ...config, chainId: config.chainId + 1 },
     { ...config, rpcUrl: "http://localhost:32003" },
-    { ...config, genesisHash: `0x${"a".repeat(64)}` },
+    { ...config, genesisHash: `0x${"a".repeat(128)}` },
     { ...config, contracts: { ...config.contracts, QNSRegistry: OTHER } },
   ]) {
     expect(readPendingClaim(other, ACCOUNT)).toBeNull();
@@ -45,8 +45,8 @@ it("recovers legacy records for their owner and retires them on discard", () => 
 });
 
 it.each([false, true])("stores tracking independently of a submitted hash (known=%s)", (known) => {
-  const hash = `0x${"d".repeat(64)}`;
-  const trackedHash = `0x${"e".repeat(64)}`;
+  const hash = `0x${"d".repeat(128)}`;
+  const trackedHash = `0x${"e".repeat(128)}`;
   const pending = {
     name: "alice.qrl",
     account: ACCOUNT,

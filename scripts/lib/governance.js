@@ -100,7 +100,7 @@ function governancePolicy(config, sdk, { requireHandoff = false } = {}) {
 
 async function assertGovernanceNetwork(web3, config) {
     // Handoffs always pin genesis, including on loopback networks.
-    if (!/^0x[0-9a-f]{64}$/.test(config.genesisHash ?? "")) {
+    if (!/^0x[0-9a-f]{128}$/.test(config.genesisHash ?? "")) {
         throw new Error("Governance config requires an explicit genesisHash");
     }
     return assertNetworkIdentity(web3, config);
@@ -141,7 +141,8 @@ async function scanLogs(web3, query, start, head, abi, accept) {
 async function discoverPowers(web3, policy, sdk, head, cache) {
     const { abi } = sdk;
     const start = cache.lastScanned === null ? BigInt(policy.fromBlock) : cache.lastScanned + 1n;
-    const eventTopic = `0x${abi.bytes32Word(abi.hashText("ControllerChanged(address,bool)"))}`;
+    // Topic 0 is the whole 64-byte Keccak-512 hash of the event signature.
+    const eventTopic = abi.eventTopic("ControllerChanged(address,bool)");
     for (const name of ["Root", "ReverseRegistrar"]) {
         await scanLogs(web3, { address: policy.contracts[name], topics: [eventTopic] }, start, head, abi, (log) => {
             if (sdk.canonicalAddress(log.address) !== policy.contracts[name] ||
@@ -153,7 +154,7 @@ async function discoverPowers(web3, policy, sdk, head, cache) {
             if (abi.decodeBool(log.data)) cache.enabling[name].add(candidate);
         });
     }
-    const ownerTopic = `0x${abi.bytes32Word(abi.hashText("NewOwner(bytes32,bytes32,address)"))}`;
+    const ownerTopic = abi.eventTopic("NewOwner(bytes32,bytes32,address)");
     const rootTopic = `0x${"0".repeat(128)}`;
     await scanLogs(web3, { address: policy.contracts.QNSRegistry, topics: [ownerTopic, rootTopic] },
         start, head, abi, (log) => {

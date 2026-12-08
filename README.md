@@ -7,7 +7,7 @@ QNS gives QRL 2.0 addresses readable `.qrl` names. It is a port of ENS v1, the E
 - **64-byte addresses and ABI words.** A QRL 2.0 address is 64 bytes, written as `Q` followed by 128 hex characters. Every ABI word is 64 bytes, and a `bytes32` value sits left-aligned in its word followed by 32 zero bytes. `addr(bytes32)` returns the native address in one word. Ethereum ABI libraries with 32-byte words cannot encode calls to these contracts, so the SDK carries its own 64-byte codec. See [`docs/ADDRESS-COMPATIBILITY.md`](docs/ADDRESS-COMPATIBILITY.md).
 - **Reverse labels.** The label under `addr.reverse` is the Keccak-256 hash of the 128 lowercase hex characters of the address. ENS hashes 40 characters, so the reverse namespace starts fresh on QRL 2.0.
 - **Hyperion.** The contracts are written in Hyperion, the QRL 2.0 contract language derived from Solidity. The repository contains no Solidity, and the contract lint gate refuses Solidity and Foundry files.
-- **Keccak-256 names.** Namehash and label hashes use Keccak-256, as in ENS.
+- **Keccak-256 names, Keccak-512 interfaces.** Namehash and label hashes use Keccak-256, as in ENS. Hyperion 0.4.0 derives function selectors, error selectors and ERC-165 interface ids from the first four bytes of a Keccak-512 hash, and an event's topic 0 is the whole 64-byte Keccak-512 hash of its signature. The selectors and interface ids therefore differ from the ENS ones: `addr(bytes32)` is `0x7714d97b`, and `supportsInterface` answers for `0x423fc3bb`.
 - **Post-quantum signatures.** `QRLSignatureVerifier` computes 64-byte SHAKE256 digests and verifies ML-DSA-87 signatures with the context `QNS-SIGN-v1`, through the precompiles at slot 6 (SHAKE256) and slot 3 (ML-DSA-87). ML-DSA has no key recovery, so callers supply the public key. QNS has no ECDSA or `ecrecover` path. The verifier stands alone today: no name or record write depends on it. Its precompile interface is a draft QIP under review at [theQRL/qips#46](https://github.com/theQRL/qips/pull/46). See [`docs/CRYPTO-INTEGRATION.md`](docs/CRYPTO-INTEGRATION.md).
 
 ## Status
@@ -15,6 +15,7 @@ QNS gives QRL 2.0 addresses readable `.qrl` names. It is a port of ENS v1, the E
 ### Running today
 
 - All six contracts are deployed on a QRL 2.0 test network with chain ID `3151909`. Public node access: `https://qrlwallet.com/api/qrl-rpc/testnet`. The contract addresses, genesis hash and deployment block are in the live site's runtime configuration, https://dotqrl.com/qns-config.json.
+- QNS moves to the QRL 2.0 test network with 512-bit block and transaction hashes, chain ID `3151910`. Its record starts from [`config/testnet-512.example.json`](config/testnet-512.example.json), which pins that network's block 0. The scripts refuse chain `3151909` from this version on.
 - The registration app runs at https://dotqrl.com. A visitor can search for a name, claim it, set its records and a primary name, list the names an address owns, and look up names and addresses.
 - The app sends claims through a browser extension wallet (MyQRLWallet Extension or the QRL Web3 Wallet) or through a web or phone wallet paired with `@qrlwallet/connect`.
 - Registration is free on the test network. Each transaction costs a network fee in Quanta.
@@ -82,7 +83,7 @@ Sources are under `contracts/hyperion/`. The deploy script deploys the first six
 ### Requirements
 
 - Node.js 20.19 or newer. The app needs Node.js 22.22 or newer.
-- For the compiler-based gates: a build of the pinned Hyperion commit and a qrvmone build, as sibling checkouts `../hyperion` and `../qrvmone`. Other locations work through `HYPERION_COMPILER` (or `HYPC_BIN`), `HYPERION_SOURCE_DIR`, `HYPERION_HYPTEST` and `QRVMONE_LIBRARY`.
+- For the compiler-based gates: the pinned Hyperion 0.4.0 compiler, a `hyptest` built from the same commit, and a qrvmone build, as sibling checkouts `../hyperion` and `../qrvmone`. Other locations work through `HYPERION_COMPILER` (or `HYPC_BIN`), `HYPERION_SOURCE_DIR`, `HYPERION_HYPTEST` and `QRVMONE_LIBRARY`.
 - For the formal gate: a second build of the same Hyperion commit with Z3 support (`USE_Z3=ON`), and ripgrep (`rg`).
 
 ```bash
@@ -95,7 +96,7 @@ npm test
 
 ### Pinned compiler
 
-[`config/hyperion-toolchain.json`](config/hyperion-toolchain.json) pins the Hyperion commit `302c8805f122aac69664184f9a3c592436768d6c`, the exact version string `0.2.0-develop.2026.9.21+commit.302c8805.Linux.g++` and the SHA-256 of the `hypc` binary. `npm run compile`, the contract lint gate and the fuzzer read `hypc --version`, hash the binary and stop on any difference. The semantic runner and the deploy script verify the artifact manifest that records this identity. The hash pins one binary: a compiler built elsewhere from the same commit passes only when it is byte-identical. The pinned compiler is a development build of the Hyperion 0.2.0 line and prints a pre-release warning, which the lint allowlist records. The commit is published in the fork https://github.com/DigitalGuards/hyperion on the branch `archive/qrl2-pq-precompiles-pre-rebase-20260923`.
+[`config/hyperion-toolchain.json`](config/hyperion-toolchain.json) pins the Hyperion 0.4.0 release: the commit `52ac040998f45a9ddaf857d4898159b56de0bc93`, the exact version string `0.4.0+commit.52ac0409.Linux.g++` and the SHA-256 of `hypc-static-linux` from https://github.com/theQRL/hyperion/releases/tag/v0.4.0. `npm run compile`, the contract lint gate and the fuzzer read `hypc --version`, hash the binary and stop on any difference. The semantic runner and the deploy script verify the artifact manifest that records this identity. The hash pins one binary: a compiler built elsewhere from the same commit passes only when it is byte-identical. A static build of the same commit made from source on 8 December 2026 has other bytes and gives the same ABI and bytecode for every deployable contract. The release prints no pre-release warning.
 
 `npm run compile` builds the six deployable contracts with optimized via-IR (200 runs) into `build/hyperion/`. Its `manifest.json` records the codegen mode, the `qrl2-pq-v1` precompile target, the compiler identity, a hash of the whole source tree and the source, ABI and bytecode hashes of each contract.
 
@@ -137,7 +138,7 @@ Six more rules guard against entries of the upstream [Hyperion known-bugs list](
 
 These rules read source tokens, scopes and data locations and treat unclear shapes conservatively. `test/scripts/lintContracts.test.js` covers rejected and accepted forms for each.
 
-Exceptions live in [`config/contract-lint-allowlist.json`](config/contract-lint-allowlist.json). Each entry carries a reason and a SHA-256 fingerprint of the exact code or diagnostic it covers, so a new or changed finding fails, and so does an unused entry. The six known-bug rules and the `tx-origin`, `hyperion-only` and `pragma` rules cannot be allowlisted. The file holds 4 source exceptions (implicit visibility on two `QNSRegistry` mappings; two `Root` setters whose event the registry emits) and 17 compiler warnings (16 shadowing warnings in `QNSRegistry` and `ReverseRegistrar`, and the pre-release banner). All of them are in upstream ENS code or the compiler banner. `npm run lint:contracts:source` runs the source rules without a compiler.
+Exceptions live in [`config/contract-lint-allowlist.json`](config/contract-lint-allowlist.json). Each entry carries a reason and a SHA-256 fingerprint of the exact code or diagnostic it covers, so a new or changed finding fails, and so does an unused entry. The six known-bug rules and the `tx-origin`, `hyperion-only` and `pragma` rules cannot be allowlisted. The file holds 4 source exceptions (implicit visibility on two `QNSRegistry` mappings; two `Root` setters whose event the registry emits) and 16 compiler warnings (shadowing warnings in `QNSRegistry` and `ReverseRegistrar`). All of them are in upstream ENS code. `npm run lint:contracts:source` runs the source rules without a compiler.
 
 ### Semantic suites
 
@@ -203,7 +204,7 @@ One code base builds two sites, selected with `VITE_SITE`:
 - `VITE_SITE=dotqrl`: the dedicated site at https://dotqrl.com. Its transaction links open ShorScan.
 - `VITE_SITE=names` (the default): the MyQRLWallet Names page.
 
-`QNS_CONFIG` selects the network record at build time, relative to the repository root. The default, `config/testnet-v3.example.json`, shows the deployment as pending. The build writes only browser-safe fields into `app/dist/qns-config.json`.
+`QNS_CONFIG` selects the network record at build time, relative to the repository root. The default, `config/testnet-512.example.json`, shows the deployment as pending. The build writes only browser-safe fields into `app/dist/qns-config.json`.
 
 ```bash
 npm --prefix sdk ci

@@ -4,7 +4,7 @@ import { ACCOUNT, config as localConfig, OTHER } from "../../sdk/src/__tests__/m
 import { TestWallet } from "./__tests__/mockWallet";
 import { GENESIS_DEADLINE_MS, WalletController, WalletUnansweredError } from "./wallet";
 
-const GENESIS = `0x${"a".repeat(64)}`;
+const GENESIS = `0x${"a".repeat(128)}`;
 const config = { ...localConfig, genesisHash: GENESIS };
 const REMEMBERED = `qns:wallet:${config.chainId}:${config.contracts.QNSRegistry ?? "pending"}`;
 const PROOF = `${REMEMBERED}:network`;
@@ -140,7 +140,7 @@ describe("the pairing check", () => {
 
   it("is not remembered when block 0 is another one", async () => {
     const wrong = new Wallet();
-    wrong.genesis = `0x${"b".repeat(64)}`;
+    wrong.genesis = `0x${"b".repeat(128)}`;
     const { relay, controller } = await paired(wrong);
     expect(localStorage.getItem(PROOF)).toBeNull();
     await expect(controller.verifyWalletGenesis(relay)).rejects.toThrow(GenesisMismatchError);
@@ -194,7 +194,7 @@ describe("the pairing check", () => {
 });
 
 describe("answers that arrive before the claim is restored", () => {
-  const HASH = `0x${"c".repeat(64)}`;
+  const HASH = `0x${"c".repeat(128)}`;
   it("holds transaction answers by request id and ignores other methods", async () => {
     const { relay, controller } = await paired();
     relay.emit("late_response", { id: "a-1", method: "qrl_sendTransaction", result: HASH });

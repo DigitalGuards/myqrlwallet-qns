@@ -5,7 +5,7 @@ import {
   selector,
   stringArgument,
   nodeStringArguments,
-  hashText,
+  eventTopic,
   uintWord,
 } from "./abi.js";
 import { assertNetwork, parseNetworkConfig } from "./config.js";
@@ -121,10 +121,10 @@ describe("availability and configuration", () => {
         {
           request: ({ method }) =>
             Promise.resolve(
-              method === "qrl_chainId" ? "0x301824" : { hash: `0x${"f".repeat(64)}` },
+              method === "qrl_chainId" ? "0x301824" : { hash: `0x${"f".repeat(128)}` },
             ),
         },
-        { ...config, genesisHash: `0x${"a".repeat(64)}` },
+        { ...config, genesisHash: `0x${"a".repeat(128)}` },
       ),
     ).rejects.toThrow("genesis");
   });
@@ -147,6 +147,22 @@ describe("claim flow", () => {
     ).rejects.toThrow("Connection interrupted");
     expect(updates.at(-1)).toMatchObject({ step: "register", status: "unconfirmed" });
     expect(updates.every((update) => update.nonce === undefined)).toBe(true);
+  });
+  it("refuses a 32-byte transaction hash from the wallet", async () => {
+    // The network hashes transactions with Keccak-512: a 32-byte answer comes from an earlier chain.
+    const { options, provider, updates } = setup();
+    await expect(
+      registerName("alice", {
+        ...options,
+        wallet: {
+          request(args) {
+            if (args.method === "qrl_sendTransaction") return Promise.resolve(`0x${"1".repeat(64)}`);
+            return provider.request(args);
+          },
+        },
+      }),
+    ).rejects.toThrow("invalid transaction hash");
+    expect(updates.some((update) => update.hash !== undefined)).toBe(false);
   });
   it("confirms four zero-value writes in order and verifies forward resolution", async () => {
     const { options, provider, updates, states } = setup();
@@ -283,7 +299,7 @@ describe("claim flow", () => {
     expect(provider.sent).toHaveLength(1);
     expect(updates.at(-1)).toMatchObject({
       status: "failed",
-      hash: provider.sent.length.toString(16).padStart(66, "0").replace(/^00/, "0x"),
+      hash: provider.sent.length.toString(16).padStart(130, "0").replace(/^00/, "0x"),
     });
   });
   it("retains a pending hash and prevents later writes on timeout", async () => {
@@ -292,7 +308,7 @@ describe("claim flow", () => {
     await expect(registerName("alice", options)).rejects.toThrow("Confirmation is still pending");
     expect(provider.sent).toHaveLength(1);
     expect(updates.at(-1)?.status).toBe("unconfirmed");
-    expect(updates.at(-1)?.hash).toMatch(/^0x[0-9a-f]{64}$/);
+    expect(updates.at(-1)?.hash).toMatch(/^0x[0-9a-f]{128}$/);
   });
   it.each(["account", "chain", "owner"])(
     "stops when %s changes during the claim",
@@ -332,7 +348,7 @@ describe("owned names", () => {
     const { provider, options } = setup();
     provider.seed("alice", ACCOUNT);
     const topics = [
-      `0x${bytes32Word(hashText("NameChanged(bytes32,string)"))}`,
+      eventTopic("NameChanged(bytes32,string)"),
       `0x${bytes32Word(registrationName("alice").node)}`,
     ];
     provider.nameLogs = [

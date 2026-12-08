@@ -37,7 +37,7 @@ test("the 64-byte ABI codec places every type in a 64-byte word", () => {
         true,
         "qns",
     ]);
-    assert.equal(abi.hex(abi.selector("setOwner(bytes32,address)")), "5b0fc9c3");
+    assert.equal(abi.hex(abi.selector("setOwner(bytes32,address)")), "09562c8f");
     assert.throws(() => abi.decode(["bool"], Buffer.alloc(65)), /unexpected bytes/);
 });
 
@@ -151,7 +151,7 @@ test("the generator claims released names that still carry a resolver", () => {
 test("Root and ReverseRegistrar reject renounceOwnership for every caller", () => {
     const { state } = modelSetup();
     const disabled = errorData("RenounceOwnershipDisabled()", [], []);
-    assert.equal(disabled.subarray(0, 4).toString("hex"), "ffc0fd93");
+    assert.equal(disabled.subarray(0, 4).toString("hex"), "3606ddf1");
     for (const contract of ["root", "rr"]) {
         for (const actor of ["admin", "bob"]) {
             const { result, state: after } = run(state, actor, contract, "renounceOwnership", []);

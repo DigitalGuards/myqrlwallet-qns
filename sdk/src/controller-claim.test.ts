@@ -316,7 +316,7 @@ describe("running the one-step claim", () => {
     const chain = new MockChain();
     await registerName("alice", optionsFor(chain, true));
     const { checkRegistrationTransaction } = await import("./registration.js");
-    const hash = `0x${"1".padStart(64, "0")}`;
+    const hash = `0x${"1".padStart(128, "0")}`;
     // A claim recorded without the flag, re-checked against a transaction sent with it.
     await expect(
       checkRegistrationTransaction(
@@ -403,7 +403,7 @@ describe("a saved claim after the record stopped listing the controller", () => 
     const saved: TransactionUpdate = {
       step: "claim",
       status: "unconfirmed",
-      hash: `0x${"9".repeat(64)}`,
+      hash: `0x${"9".repeat(128)}`,
     };
     const context = { config, provider: chain };
     expect(await checkRegistrationTransaction("alice", ACCOUNT, saved, context)).toBe("replaced");

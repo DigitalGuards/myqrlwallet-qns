@@ -1,16 +1,29 @@
 import { canonicalAddress } from "./networkConfig.js";
 export { canonicalAddress, ZERO_ADDRESS, isRecord, isHash } from "./networkConfig.js";
-import { keccak_256 } from "@noble/hashes/sha3";
+import { keccak_256, keccak_512 } from "@noble/hashes/sha3";
 import { isHexBytes } from "./guards.js";
 import { nodeToHex } from "./namehash.js";
 import type { RpcProvider } from "./resolver.js";
 
+/** Keccak-256 of a text: label hashes and name nodes, which the contracts also hash with Keccak-256. */
 export function hashText(value: string): string {
   return nodeToHex(keccak_256(new TextEncoder().encode(value)));
 }
 
+/**
+ * Keccak-512 of a canonical event signature, all 64 bytes: the first topic of the event's logs.
+ * Contracts compiled by Hyperion 0.4.0 or later write this value.
+ */
+export function eventTopic(signature: string): string {
+  let out = "0x";
+  for (const byte of keccak_512(new TextEncoder().encode(signature)))
+    out += byte.toString(16).padStart(2, "0");
+  return out;
+}
+
+/** First 4 bytes of the Keccak-512 hash of a function signature, as Hyperion 0.4.0 or later derives it. */
 export function selector(signature: string): string {
-  return hashText(signature).slice(0, 10);
+  return eventTopic(signature).slice(0, 10);
 }
 
 export function bytes32Word(value: string): string {

@@ -11,7 +11,7 @@ build/evidence/
 !/config/contract-lint-allowlist.json
 !/config/hyperion-toolchain.json
 !/config/local-qip55.example.json
-!/config/testnet-v3.example.json
+!/config/testnet-512.example.json
 
 # Legacy Foundry artifacts
 cache/

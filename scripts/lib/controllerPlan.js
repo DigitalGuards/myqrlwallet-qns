@@ -126,7 +126,7 @@ async function assertWiring(chain, sdk, contracts) {
 //   - A percent escape directly before a value counts as a boundary on the left
 //     (/x%2Ftok3n holds the part tok3n).
 //   - The pieces of the record's public network name and its chain id are never
-//     secrets on their own, so the header (testnet-v3-private, chain 3151909)
+//     secrets on their own, so the header (testnet-512, chain 3151910)
 //     survives a path such as /api/qrl-rpc/testnet. They are still removed inside
 //     a whole form of the address.
 const MIN_STANDALONE_LENGTH = 3;

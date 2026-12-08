@@ -240,7 +240,7 @@ describe("the one request that was open when the page reloaded", () => {
 });
 
 describe("what the finished card may claim", () => {
-  const HASH = `0x${"e".repeat(64)}`;
+  const HASH = `0x${"e".repeat(128)}`;
   function claimedByOthers(net: MockChain) {
     const entry = registrationName("alice");
     net.seed("alice", ACCOUNT);

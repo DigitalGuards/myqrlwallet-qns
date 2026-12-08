@@ -12,6 +12,7 @@ import {
   assertNetwork,
   canonicalAddress,
   GenesisMismatchError,
+  isHash,
   type NetworkConfig,
   type RpcProvider,
 } from "@qns/sdk";
@@ -456,7 +457,7 @@ export class WalletController {
     return id !== undefined && inflightSendIds(`${this.storageKey}:session`).includes(String(id));
   }
   private applyLate(id: string | number, value: Record<string, unknown>): void {
-    if (typeof value.result === "string" && /^0x[0-9a-fA-F]{64}$/.test(value.result)) {
+    if (isHash(value.result)) {
       this.update({ lateTransaction: { id, hash: value.result, rejected: false } });
     } else if (isRecord(value.error) && value.error.code === 4001) {
       this.update({ lateTransaction: { id, hash: null, rejected: true } });
@@ -590,8 +591,7 @@ export class WalletController {
         if (id !== this.expectedLateResponse) {
           // Kept until the page names the claim this answer belongs to.
           this.heldLate.set(id, value);
-          if (typeof value.result === "string" && /^0x[0-9a-fA-F]{64}$/.test(value.result))
-            this.update({ strayAnswerAt: Date.now() });
+          if (isHash(value.result)) this.update({ strayAnswerAt: Date.now() });
           // A page holds a few answers at most.
           const oldest = this.heldLate.keys().next();
           if (this.heldLate.size > 8 && !oldest.done) this.heldLate.delete(oldest.value);

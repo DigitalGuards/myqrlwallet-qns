@@ -6,17 +6,20 @@ const test = require("node:test");
 const vm = require("node:vm");
 const { createRequire } = require("node:module");
 const { loadDeploymentConfig } = require("../../scripts/lib/deploymentConfig");
+const { PUBLIC_GENESIS } = require("../../scripts/lib/networkIdentity");
+
+const PINNED_GENESIS = PUBLIC_GENESIS[3151910];
 
 test("requires an existing explicit config and preserves existing deployments", async (t) => {
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), "qns-config-"));
     t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
-    const file = path.join(directory, "testnet-v3.json");
+    const file = path.join(directory, "testnet-512.json");
     await assert.rejects(async () => loadDeploymentConfig(file), /Create the requested deployment configuration first/);
     assert.equal(fs.existsSync(file), false);
-    fs.copyFileSync(path.resolve(__dirname, "../../config/testnet-v3.example.json"), file);
+    fs.copyFileSync(path.resolve(__dirname, "../../config/testnet-512.example.json"), file);
     const config = await loadDeploymentConfig(file);
-    assert.equal(config.chainId, 3151909);
-    assert.equal(config.genesisHash, "0xd15407991193e6c23b733dc6bf9c628deaff8f9b6e252aa0d60030952b3e3ea4");
+    assert.equal(config.chainId, 3151910);
+    assert.equal(config.genesisHash, PINNED_GENESIS);
     assert.equal(Object.keys(config.contracts).length, 6);
     assert.ok(Object.values(config.contracts).every((value) => value === null));
     config.contracts.QNSRegistry = `Q${"1".repeat(128)}`;
@@ -24,14 +27,14 @@ test("requires an existing explicit config and preserves existing deployments", 
     const original = fs.readFileSync(file, "utf8");
     await assert.rejects(async () => loadDeploymentConfig(file), /already has deployed contracts.*start again from the example under a new, ignored name/);
     assert.equal(fs.readFileSync(file, "utf8"), original);
-    await assert.rejects(async () => loadDeploymentConfig(path.join(directory, "testnet-v3.example.json")), /ignored deployment/);
+    await assert.rejects(async () => loadDeploymentConfig(path.join(directory, "testnet-512.example.json")), /ignored deployment/);
 });
 
 test("deploys all six contracts, wires forward and reverse, and writes app config using a mocked network", async (t) => {
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), "qns-deploy-"));
     t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
-    const file = path.join(directory, "testnet-v3.json");
-    fs.copyFileSync(path.resolve(__dirname, "../../config/testnet-v3.example.json"), file);
+    const file = path.join(directory, "testnet-512.json");
+    fs.copyFileSync(path.resolve(__dirname, "../../config/testnet-512.example.json"), file);
     const sourceFile = path.resolve(__dirname, "../../scripts/deploy-testnet.js");
     const realRequire = createRequire(sourceFile);
     const names = ["QNSRegistry", "Root", "FIFSQRLRegistrar", "ReverseRegistrar", "QRLPublicResolver", "QRLSignatureVerifier"];
@@ -49,9 +52,9 @@ test("deploys all six contracts, wires forward and reverse, and writes app confi
                     estimateGas: async () => 100000n,
                     send: async (tx) => {
                         assert.equal(tx.from, account.address);
-                        assert.equal(tx.chainId, 3151909n);
+                        assert.equal(tx.chainId, 3151910n);
                         writes.push({ contract: this.name, method, args });
-                        return { transactionHash: `0x${"f".repeat(64)}` };
+                        return { transactionHash: `0x${"f".repeat(128)}` };
                     },
                 }),
             });
@@ -60,7 +63,7 @@ test("deploys all six contracts, wires forward and reverse, and writes app confi
             return {
                 estimateGas: async () => 1000000n,
                 send: (tx) => {
-                    assert.equal(tx.chainId, 3151909n);
+                    assert.equal(tx.chainId, 3151910n);
                     deployments.push({ name: this.name, args: options.arguments });
                     return Object.assign(Promise.resolve(this), {
                         once(event, handler) {
@@ -96,9 +99,17 @@ test("deploys all six contracts, wires forward and reverse, and writes app confi
             validateDeploymentTarget: realRequire(name).validateDeploymentTarget,
             verifyArtifactManifest: () => ({ contracts: names.map((contractName) => ({ contractName })), target: { name: "qrl2" }, compiler: { version: "mocked" } }),
         };
-        if (name === "./lib/loadDeployer") return { loadDeployerFromEnvironment: (_, options) => { assert.equal(options.chainId, 3151909n); loadedEnvironment = true; return account; } };
+        if (name === "./lib/loadDeployer") return {
+            takeSeedFileArgument: realRequire(name).takeSeedFileArgument,
+            loadDeployerFromEnvironment: (_, options) => {
+                assert.equal(options.chainId, 3151910n);
+                assert.equal(options.genesisHash, PINNED_GENESIS);
+                loadedEnvironment = true;
+                return account;
+            },
+        };
         if (name === "./lib/qrl2Target") return { assertQrl2PQPrecompileTarget: async () => {} };
-        if (name === "./lib/networkIdentity") return { assertNetworkIdentity: async (_, config) => { assert.equal(config.chainId, 3151909); checks++; return 3151909n; } };
+        if (name === "./lib/networkIdentity") return { assertNetworkIdentity: async (_, config) => { assert.equal(config.chainId, 3151910); checks++; return 3151910n; } };
         return realRequire(name);
     };
     vm.runInNewContext(fs.readFileSync(sourceFile, "utf8"), {
@@ -117,7 +128,7 @@ test("deploys all six contracts, wires forward and reverse, and writes app confi
     assert.equal(parseNetworkConfig(written).deploymentBlock, 42);
     assert.equal(written.deploymentBlock, 42);
     assert.equal(written.buildTarget, "hyperion");
-    assert.equal(written.chainId, 3151909);
+    assert.equal(written.chainId, 3151910);
     assert.equal(written.contracts.ReverseRegistrar, `Q${"4".repeat(128)}`);
     assert.equal(written.contracts.QRLPublicResolver, `Q${"5".repeat(128)}`);
     assert.equal(deployments[4].args[1], written.contracts.ReverseRegistrar);
@@ -128,8 +139,8 @@ test("deploys all six contracts, wires forward and reverse, and writes app confi
 test("persists already-deployed contract addresses atomically when a later deployment step fails", async (t) => {
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), "qns-deploy-partial-"));
     t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
-    const file = path.join(directory, "testnet-v3.json");
-    fs.copyFileSync(path.resolve(__dirname, "../../config/testnet-v3.example.json"), file);
+    const file = path.join(directory, "testnet-512.json");
+    fs.copyFileSync(path.resolve(__dirname, "../../config/testnet-512.example.json"), file);
     const sourceFile = path.resolve(__dirname, "../../scripts/deploy-testnet.js");
     const realRequire = createRequire(sourceFile);
     const names = ["QNSRegistry", "Root", "FIFSQRLRegistrar", "ReverseRegistrar", "QRLPublicResolver", "QRLSignatureVerifier"];
@@ -141,7 +152,7 @@ test("persists already-deployed contract addresses atomically when a later deplo
             this.methods = new Proxy({}, {
                 get: () => () => ({
                     estimateGas: async () => 100000n,
-                    send: async () => ({ transactionHash: `0x${"f".repeat(64)}` }),
+                    send: async () => ({ transactionHash: `0x${"f".repeat(128)}` }),
                 }),
             });
         }
@@ -187,9 +198,12 @@ test("persists already-deployed contract addresses atomically when a later deplo
             validateDeploymentTarget: realRequire(name).validateDeploymentTarget,
             verifyArtifactManifest: () => ({ contracts: names.map((contractName) => ({ contractName })), target: { name: "qrl2" }, compiler: { version: "mocked" } }),
         };
-        if (name === "./lib/loadDeployer") return { loadDeployerFromEnvironment: () => account };
+        if (name === "./lib/loadDeployer") return {
+            takeSeedFileArgument: realRequire(name).takeSeedFileArgument,
+            loadDeployerFromEnvironment: () => account,
+        };
         if (name === "./lib/qrl2Target") return { assertQrl2PQPrecompileTarget: async () => {} };
-        if (name === "./lib/networkIdentity") return { assertNetworkIdentity: async () => 3151909n };
+        if (name === "./lib/networkIdentity") return { assertNetworkIdentity: async () => 3151910n };
         return realRequire(name);
     };
     vm.runInNewContext(fs.readFileSync(sourceFile, "utf8"), {
@@ -232,7 +246,7 @@ for (const [label, patch] of [
         const directory = fs.mkdtempSync(path.join(os.tmpdir(), "qns-invalid-"));
         t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
         const file = path.join(directory, "target.json");
-        const config = JSON.parse(fs.readFileSync(path.resolve(__dirname, "../../config/testnet-v3.example.json"), "utf8"));
+        const config = JSON.parse(fs.readFileSync(path.resolve(__dirname, "../../config/testnet-512.example.json"), "utf8"));
         fs.writeFileSync(file, JSON.stringify({ ...config, ...patch }));
         const original = fs.readFileSync(file, "utf8");
         await assert.rejects(runRejectedDeployment({ QNS_CONFIG: file }), (error) => {

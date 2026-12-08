@@ -4,10 +4,11 @@ export function isRecord(value) {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-/** @param {unknown} value
+/** A 64-byte block or transaction hash (Keccak-512 on QRL 2.0 since the December 2026 relaunch).
+ * @param {unknown} value
  * @returns {value is string} */
 export function isHash(value) {
-  return typeof value === "string" && /^0x[0-9a-fA-F]{64}$/.test(value);
+  return typeof value === "string" && /^0x[0-9a-fA-F]{128}$/.test(value);
 }
 
 /** @param {unknown} value */
