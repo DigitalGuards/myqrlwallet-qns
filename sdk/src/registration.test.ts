@@ -156,7 +156,8 @@ describe("claim flow", () => {
         ...options,
         wallet: {
           request(args) {
-            if (args.method === "qrl_sendTransaction") return Promise.resolve(`0x${"1".repeat(64)}`);
+            if (args.method === "qrl_sendTransaction")
+              return Promise.resolve(`0x${"1".repeat(64)}`);
             return provider.request(args);
           },
         },

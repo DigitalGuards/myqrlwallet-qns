@@ -245,10 +245,7 @@ describe("owned-name log ranges", () => {
       chain.nameLogs = [
         {
           address: config.contracts.QRLPublicResolver,
-          topics: [
-            eventTopic("NameChanged(bytes32,string)"),
-            `0x${bytes32Word(parsed.node)}`,
-          ],
+          topics: [eventTopic("NameChanged(bytes32,string)"), `0x${bytes32Word(parsed.node)}`],
           data: `0x${stringArgument(parsed.name)}`,
         },
       ];
