@@ -142,7 +142,7 @@ Exceptions live in [`config/contract-lint-allowlist.json`](config/contract-lint-
 
 ### Semantic suites
 
-`npm run test:semantic` runs the hyptest suites in `test/hyperion/semantic/` on qrvmone, under all four codegen modes. They cover every external function of the six contracts with their revert data, events and authorization matrices, 64-byte address edge cases, re-registration, the shared vectors in `sdk/src/fixtures/qns-vectors.json`, real ML-DSA-87 signatures, and a regression for full-width `address` and `bytes32` mapping keys. The runner builds a patched test host under `build/evidence/`: it verifies slot 3 frames with `@theqrl/mldsa87` and drops the logs of reverted call frames, as a chain does.
+`npm run test:semantic` runs the hyptest suites in `test/hyperion/semantic/` on qrvmone, under all four codegen modes. They cover every external function of the six contracts with their revert data, events and authorization matrices, 64-byte address edge cases, re-registration, the shared vectors in `sdk/src/fixtures/qns-vectors.json`, real ML-DSA-87 signatures, and a regression for full-width `address` and `bytes32` mapping keys. The runner builds a patched test host under `build/evidence/`: it verifies slot 3 frames with `@theqrl/mldsa87` and drops the logs of reverted call frames, as a chain does. The suites pass with `hyptest` from Hyperion 0.4.0 (commit 52ac0409) on theQRL/qrvmone commit `fb5e58703b0d4108485386cf74640681c6ae7e6c` (0.13.0).
 
 ### Stateful fuzzer
 
