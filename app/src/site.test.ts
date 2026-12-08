@@ -44,7 +44,7 @@ describe("site identity", () => {
   it("builds the dotqrl.com site without any other host in its page assets", () => {
     const site = resolveSite("dotqrl");
     expect(site.canonicalUrl).toBe("https://dotqrl.com/");
-    expect(site.networkLabels["testnet-512"]).toBe("QRL 2.0 test network");
+    expect(site.networkLabels["testnet-512"]).toBe("Testnet v3");
     expect(site.operator).toBe("Operated by DigitalGuards");
     expect(explorerTxUrl(site.explorerTxBase, "0xab")).toBe("https://shorscan.com/tx/0xab");
     for (const icon of site.icons) expect(icon.href.startsWith("/")).toBe(true);
