@@ -46,7 +46,7 @@ it("shows the dedicated header, network label, About and footer with neutral tex
     "Look up",
     "About",
   ]);
-  expect(screen.getByText("QRL 2.0 test network")).toBeDefined();
+  expect(screen.getByText("Testnet v3")).toBeDefined();
   expect(screen.getByText("Operated by DigitalGuards")).toBeDefined();
   expect(screen.queryByText(/MyQRLWallet Testnet/)).toBeNull();
   const about = within(screen.getByRole("region", { name: "About QNS" }));
@@ -199,7 +199,7 @@ it("puts the connection details in About and words the result rows", async () =>
   const about = within(screen.getByRole("region", { name: "About QNS" }));
   expect(about.getByRole("heading", { name: "Network" })).toBeDefined();
   expect(about.getByText("Chain ID")).toBeDefined();
-  expect(about.getByText("QRL 2.0 test network")).toBeDefined();
+  expect(about.getByText("Testnet v3")).toBeDefined();
   // No name has been searched yet, so the steps line stays in the page but out of sight.
   expect(screen.getByText(/Search for a name to see the steps/).classList.contains("quiet")).toBe(
     true,

@@ -181,7 +181,7 @@ export function resolveSite(id: SiteId, overrides: SiteOverrides = {}): SiteIden
     ],
     manifest: "/site.webmanifest",
     brand: { href: "/", label: "QNS home", mark: null, name: "QNS", suffix: "QRL Name Service" },
-    networkLabels: { "testnet-512": "QRL 2.0 test network" },
+    networkLabels: { "testnet-512": "Testnet v3" },
     operator: "Operated by DigitalGuards",
     explorerTxBase: "https://shorscan.com/tx/",
     partnerLine: overrides.partnerLine ?? PARTNER_LINE,
