@@ -6,7 +6,7 @@ Root ownership and controller authority are separate powers. Only controllers ca
 
 ## Deployment record
 
-`npm run deploy:testnet` writes each contract address into the selected record as soon as that contract is deployed. Every write goes through a temporary file (`<record>.tmp`) that keeps the record's file mode, and the script adds `deployedAt` only after the last step. A failed deployment therefore leaves a partly written record without `deployedAt` that lists the contracts already on chain. The script refuses a record that already lists a deployed contract, and it refuses the tracked `*.example.json` files. Keep a partly written record as the record of what was deployed and review its completed steps. Start the next attempt from `config/testnet-v3.example.json` copied under a new name in `config/`: git ignores every `config/*.json` and `config/*.tmp` file except the tracked ones.
+`npm run deploy:testnet` writes each contract address into the selected record as soon as that contract is deployed. Every write goes through a temporary file (`<record>.tmp`) that keeps the record's file mode, and the script adds `deployedAt` only after the last step. A failed deployment therefore leaves a partly written record without `deployedAt` that lists the contracts already on chain. The script refuses a record that already lists a deployed contract, and it refuses the tracked `*.example.json` files. Keep a partly written record as the record of what was deployed and review its completed steps. Start the next attempt from `config/testnet-512.example.json` copied under a new name in `config/`: git ignores every `config/*.json` and `config/*.tmp` file except the tracked ones.
 
 ## Configuration
 

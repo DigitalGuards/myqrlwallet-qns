@@ -177,19 +177,29 @@ function selectSeedFile(env = process.env, argument = undefined) {
 /** Reads a seed file that only its owner can read. The value never appears in an error. */
 function readSeedFile(filePath, label = "deployer seed file") {
     const resolved = path.resolve(filePath);
-    let stat;
+    // One descriptor for the checks and the read, so a path swapped between them cannot
+    // hand over another file. Non-blocking, so a named pipe is refused without waiting.
+    let fd;
     try {
-        stat = fs.statSync(resolved);
+        fd = fs.openSync(resolved, fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK ?? 0));
     } catch (error) {
         throw new Error(`Cannot read the ${label} ${resolved}: ${error.code ?? "unreadable"}`);
     }
-    if (!stat.isFile()) throw new Error(`The ${label} ${resolved} is not a regular file`);
-    if ((stat.mode & 0o077) !== 0) {
-        throw new Error(
-            `The ${label} ${resolved} is readable by other users; restrict it with chmod 600`
-        );
+    try {
+        const stat = fs.fstatSync(fd);
+        if (!stat.isFile()) throw new Error(`The ${label} ${resolved} is not a regular file`);
+        if ((stat.mode & 0o077) !== 0) {
+            throw new Error(
+                `The ${label} ${resolved} is readable by other users; restrict it with chmod 600`
+            );
+        }
+        if (typeof process.getuid === "function" && stat.uid !== process.getuid()) {
+            throw new Error(`The ${label} ${resolved} belongs to another user`);
+        }
+        return fs.readFileSync(fd, "utf8");
+    } finally {
+        fs.closeSync(fd);
     }
-    return fs.readFileSync(resolved, "utf8");
 }
 
 // A pinned public network is told by its verified block 0. Its chain id alone does not tell

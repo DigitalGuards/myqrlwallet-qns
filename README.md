@@ -15,7 +15,7 @@ QNS gives QRL 2.0 addresses readable `.qrl` names. It is a port of ENS v1, the E
 ### Running today
 
 - All six contracts are deployed on a QRL 2.0 test network with chain ID `3151909`. Public node access: `https://qrlwallet.com/api/qrl-rpc/testnet`. The contract addresses, genesis hash and deployment block are in the live site's runtime configuration, https://dotqrl.com/qns-config.json.
-- QNS moves to the QRL 2.0 test network with 512-bit block and transaction hashes, chain ID `3151910`. Its record starts from [`config/testnet-512.example.json`](config/testnet-512.example.json), which pins that network's block 0. The scripts refuse chain `3151909` from this version on.
+- QNS moves to the QRL 2.0 test network with 512-bit block and transaction hashes, chain ID `3151910`. Its record starts from [`config/testnet-512.example.json`](config/testnet-512.example.json), which pins that network's block 0. Public node access: `https://qrlwallet.com/api/qrl-rpc/testnet512`. The scripts refuse chain `3151909` from this version on.
 - The registration app runs at https://dotqrl.com. A visitor can search for a name, claim it, set its records and a primary name, list the names an address owns, and look up names and addresses.
 - The app sends claims through a browser extension wallet (MyQRLWallet Extension or the QRL Web3 Wallet) or through a web or phone wallet paired with `@qrlwallet/connect`.
 - Registration is free on the test network. Each transaction costs a network fee in Quanta.
