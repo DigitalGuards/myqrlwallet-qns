@@ -49,7 +49,9 @@ if (process.env.QNS_BEHAVIOR !== "1") {
 
     const loadJson = (p) => JSON.parse(fs.readFileSync(p, "utf8"));
 
-    test("contract behavior suite", { timeout: 600000 }, async (t) => {
+    // Each write waits for its block: the suite sends 13 transactions, and on a network with
+    // 60-second slots that alone takes 13 minutes or more.
+    test("contract behavior suite", { timeout: 1800000 }, async (t) => {
         const config = loadJson(configPath);
         const web3 = new Web3(config.rpcUrl);
         const chainId = Number(await assertNetworkIdentity(web3, config));
