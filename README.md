@@ -146,7 +146,7 @@ Exceptions live in [`config/contract-lint-allowlist.json`](config/contract-lint-
 
 ### Stateful fuzzer
 
-`npm run fuzz` first runs a self-test: the fuzzer must detect each of nine faults planted in its reference model. It then runs 300 seeded sequences of 25 steps in each codegen mode. `npm run fuzz:long` runs 20,000 sequences of 30 steps on the deployed build (optimized via-IR). Every step compares status, return data and logs with a JavaScript reference model, and 423 views are compared after every step. A mismatch prints the seed, a replay command and a minimized sequence. `--sequences`, `--length`, `--seed` and `--jobs` (or `QNS_FUZZ_SEQUENCES`, `QNS_FUZZ_LENGTH`, `QNS_FUZZ_SEED`, `QNS_FUZZ_JOBS`) adjust a run. The recorded long-run result is in [`docs/FORMAL-SECURITY-VERIFICATION.md`](docs/FORMAL-SECURITY-VERIFICATION.md).
+`npm run fuzz` first runs a self-test: the fuzzer must detect each of nine faults planted in its reference model. It then runs 300 seeded sequences of 25 steps in each codegen mode. `npm run fuzz:long` runs 20,000 sequences of 30 steps on the deployed build (optimized via-IR). Every step compares status, return data and logs with a JavaScript reference model, and 425 views are compared after every step. A mismatch prints the seed, a replay command and a minimized sequence. `--sequences`, `--length`, `--seed` and `--jobs` (or `QNS_FUZZ_SEQUENCES`, `QNS_FUZZ_LENGTH`, `QNS_FUZZ_SEED`, `QNS_FUZZ_JOBS`) adjust a run. The recorded long-run result is in [`docs/FORMAL-SECURITY-VERIFICATION.md`](docs/FORMAL-SECURITY-VERIFICATION.md).
 
 ### Formal checks
 
