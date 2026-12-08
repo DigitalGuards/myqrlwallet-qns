@@ -362,8 +362,9 @@ class Execution {
 
     // ---- deployment (constructors) ----
     deploy(sender, contract, args) {
-        const nonce = (this.state.nonces.get(sender) ?? 0) + 1;
-        this.state.nonces.set(sender, nonce);
+        // The address derives from the nonce before this creation consumes it.
+        const nonce = this.state.nonces.get(sender) ?? 0;
+        this.state.nonces.set(sender, nonce + 1);
         const address = W.createAddress(sender, nonce);
         if (address !== CONTRACTS[contract]) throw new Error(`model: ${contract} would deploy at an unexpected address`);
         const ownableConstructor = (target) => {
