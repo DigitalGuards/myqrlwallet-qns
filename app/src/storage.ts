@@ -1,5 +1,6 @@
 import {
   canonicalAddress,
+  isHash,
   registrationName,
   type NetworkConfig,
   type TransactionUpdate,
@@ -91,7 +92,7 @@ export function readPendingClaim(
         step !== "address" &&
         step !== "name" &&
         step !== "primary") ||
-      (hash !== undefined && (typeof hash !== "string" || !/^0x[0-9a-fA-F]{64}$/.test(hash)))
+      (hash !== undefined && !isHash(hash))
     )
       return null;
     if (
@@ -114,9 +115,7 @@ export function readPendingClaim(
       /^0x(?:0|[1-9a-fA-F][0-9a-fA-F]*)$/.test(value.nonceBaseline)
         ? { nonceBaseline: value.nonceBaseline }
         : {}),
-      ...(typeof value.trackedHash === "string" && /^0x[0-9a-fA-F]{64}$/.test(value.trackedHash)
-        ? { trackedHash: value.trackedHash }
-        : {}),
+      ...(isHash(value.trackedHash) ? { trackedHash: value.trackedHash } : {}),
       update: {
         step,
         ...(typeof hash === "string" ? { hash } : {}),

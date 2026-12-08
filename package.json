@@ -44,7 +44,7 @@
   },
   "dependencies": {
     "@theqrl/wallet.js": "^6.3.0",
-    "@theqrl/web3": "2.0.0",
+    "@theqrl/web3": "6.0.0",
     "dotenv": "^17.4.2"
   },
   "devDependencies": {

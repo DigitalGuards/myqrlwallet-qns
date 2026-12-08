@@ -37,7 +37,7 @@ test("the 64-byte ABI codec places every type in a 64-byte word", () => {
         true,
         "qns",
     ]);
-    assert.equal(abi.hex(abi.selector("setOwner(bytes32,address)")), "5b0fc9c3");
+    assert.equal(abi.hex(abi.selector("setOwner(bytes32,address)")), "09562c8f");
     assert.throws(() => abi.decode(["bool"], Buffer.alloc(65)), /unexpected bytes/);
 });
 
@@ -60,11 +60,12 @@ test("actor twins differ only in their high bytes", () => {
 });
 
 test("CREATE addresses follow the hyptest host derivation", () => {
+    // The address the Hyperion 0.4.0 test host gave the admin's first deployment.
     assert.equal(
         CONTRACTS.registry,
-        "00".repeat(32) + "82b8d4df44d75ed648ea21847699cf980ed3905a7a2417f1b6a39c5951cacad1"
+        "24267f843584b94edbd00149b980393a5392f788d4357292ae3426e8ccd1a503aca58d578543512ed6e7005f3bb61dcc249f881e03af22a50d9dc3e63178532f"
     );
-    assert.equal(W.createAddress(ACTORS.admin, 1), CONTRACTS.registry);
+    assert.equal(W.createAddress(ACTORS.admin, 0), CONTRACTS.registry);
     assert.equal(new Set(Object.values(CONTRACTS)).size, 6);
 });
 
@@ -151,7 +152,7 @@ test("the generator claims released names that still carry a resolver", () => {
 test("Root and ReverseRegistrar reject renounceOwnership for every caller", () => {
     const { state } = modelSetup();
     const disabled = errorData("RenounceOwnershipDisabled()", [], []);
-    assert.equal(disabled.subarray(0, 4).toString("hex"), "ffc0fd93");
+    assert.equal(disabled.subarray(0, 4).toString("hex"), "3606ddf1");
     for (const contract of ["root", "rr"]) {
         for (const actor of ["admin", "bob"]) {
             const { result, state: after } = run(state, actor, contract, "renounceOwnership", []);

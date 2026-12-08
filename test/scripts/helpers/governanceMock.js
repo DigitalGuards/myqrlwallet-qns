@@ -11,15 +11,16 @@ const DEPLOYER = addr("aa");
 const FINAL = addr("bb");
 const CONTROLLER = addr("cc");
 const OTHER = addr("dd");
-const GENESIS = `0x${"12".repeat(32)}`;
+const GENESIS = `0x${"12".repeat(64)}`;
 const CONTRACTS = {
     QNSRegistry: addr("01"), Root: addr("02"), FIFSQRLRegistrar: addr("03"),
     ReverseRegistrar: addr("04"), QRLPublicResolver: addr("05"),
     QRLSignatureVerifier: addr("06"),
 };
-// Signature words are independent of the SDK ABI implementation under test.
-const CONTROLLER_TOPIC = "0x4c97694570a07277810af7e5669ffd5f6a2d6b74b6e9a274b8b870fd5114cf87" + "0".repeat(64);
-const NEW_OWNER_TOPIC = keccak256(utf8ToHex("NewOwner(bytes32,bytes32,address)")) + "0".repeat(64);
+// Event topics as hypc 0.4.0 prints them (`--hashes`): the whole Keccak-512 hash of the
+// signature. They are independent of the SDK ABI implementation under test.
+const CONTROLLER_TOPIC = "0x8e7b3b9c4981ac1fd40b3c64efa84a508edc576365cc3f44597dbc2a52a2c1ad5bc9ea4ac909ed7ca4789f4f218833ea1112bb312d757ebfc576743d9442660f";
+const NEW_OWNER_TOPIC = "0x9b4808080785f99658aaecb0beab1f3a94dd7f6694f2b9157e53c52880385590abeb1509574571b375763f87a82cf957cc01b3edf0c8eb0ed98d988a7ea4fc3c";
 const ROOT_TOPIC = `0x${"0".repeat(128)}`;
 const labelHash = (label) => keccak256(utf8ToHex(label));
 const topLevelNode = (hash) => keccak256(`0x${"0".repeat(64)}${hash.slice(2)}`);
@@ -181,6 +182,10 @@ function loadCli(name, fixture, overrides = {}, { entry = false, argv = [], env 
     const output = [];
     const errors = [];
     const requireMock = (dependency) => {
+        // A test may replace the key loader; the seed file argument parser stays the real one.
+        if (dependency === "./lib/loadDeployer" && dependency in overrides) {
+            return { takeSeedFileArgument: realRequire(dependency).takeSeedFileArgument, ...overrides[dependency] };
+        }
         if (dependency in overrides) return overrides[dependency];
         if (dependency === "@theqrl/web3") return { Web3: class { constructor() { return fixture.web3; } } };
         if (dependency === "./lib/governance") return { ...realRequire(dependency), loadGovernanceConfig: async (selector) => {

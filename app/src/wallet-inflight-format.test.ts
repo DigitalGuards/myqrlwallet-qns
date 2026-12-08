@@ -34,7 +34,7 @@ it("reads the id the real library answers to after a reload", async () => {
   const handle: unknown = Reflect.get(qrl, "handleJsonRpcResponse");
   if (typeof handle !== "function") throw new Error("The library no longer routes responses here");
   await Reflect.apply(handle, qrl, [
-    { jsonrpc: "2.0", id: "abcd1234-7", result: "0x" + "1".repeat(64) },
+    { jsonrpc: "2.0", id: "abcd1234-7", result: "0x" + "1".repeat(128) },
   ]);
   expect(await late).toMatchObject({ id: "abcd1234-7", method: "qrl_sendTransaction" });
 });

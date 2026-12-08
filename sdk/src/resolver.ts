@@ -1,4 +1,5 @@
 import { keccak_256 } from "@noble/hashes/sha3";
+import { selector } from "./abi.js";
 import { isHexBytes } from "./guards.js";
 import { namehash, nodeToHex } from "./namehash.js";
 import { normalize, QnsNameError } from "./normalize.js";
@@ -29,13 +30,6 @@ export interface QnsConfig {
   /** Deployed registry address. */
   registry: string;
   provider: RpcProvider;
-}
-
-function selector(sig: string): string {
-  const hash = keccak_256(utf8.encode(sig));
-  let out = "0x";
-  for (const byte of hash.subarray(0, 4)) out += byte.toString(16).padStart(2, "0");
-  return out;
 }
 
 const SELECTOR_RESOLVER = selector("resolver(bytes32)");

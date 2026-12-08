@@ -5,7 +5,7 @@ import {
   selector,
   stringArgument,
   bytes32Word,
-  hashText,
+  eventTopic,
   ZERO_ADDRESS,
 } from "./abi.js";
 import { parseNetworkConfig } from "./config.js";
@@ -245,17 +245,14 @@ describe("owned-name log ranges", () => {
       chain.nameLogs = [
         {
           address: config.contracts.QRLPublicResolver,
-          topics: [
-            `0x${bytes32Word(hashText("NameChanged(bytes32,string)"))}`,
-            `0x${bytes32Word(parsed.node)}`,
-          ],
+          topics: [eventTopic("NameChanged(bytes32,string)"), `0x${bytes32Word(parsed.node)}`],
           data: `0x${stringArgument(parsed.name)}`,
         },
       ];
       expect(await listOwnedNames(ACCOUNT, { config: network, provider: chain })).toMatchObject([
         { name: parsed.name, node: parsed.node, labelHash: parsed.labelHash },
       ]);
-      const topic = (signature: string) => `0x${bytes32Word(hashText(signature))}`;
+      const topic = (signature: string) => eventTopic(signature);
       for (const [address, signature] of [
         [config.contracts.QNSRegistry, "NewOwner(bytes32,bytes32,address)"],
         [config.contracts.QRLPublicResolver, "NameChanged(bytes32,string)"],

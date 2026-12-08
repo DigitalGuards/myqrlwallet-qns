@@ -2,6 +2,7 @@
 pragma hyperion >=0.0;
 
 import "../registry/IQNSRegistry.hyp";
+import "../openzeppelin/utils/introspection/IERC165.hyp";
 import "./Controllable.hyp";
 
 // QNS DIFF vs ensdomains/ens-contracts@v1.6.2:
@@ -11,12 +12,15 @@ import "./Controllable.hyp";
 //    Upstream was written against OZ v4 which had a no-arg Ownable.
 // 3. renounceOwnership always reverts; ownership moves only through
 //    transferOwnership.
+// 4. INTERFACE_META_ID is type(IERC165).interfaceId. Since Hyperion 0.4.0 a
+//    selector is the first 4 bytes of the Keccak-512 hash of the signature,
+//    so the upstream bytes4(keccak256("supportsInterface(bytes4)")) names
+//    no function.
 // See vendored/DIFFS.md.
 contract Root is Controllable {
     bytes32 private constant ROOT_NODE = bytes32(0);
 
-    bytes4 private constant INTERFACE_META_ID =
-        bytes4(keccak256("supportsInterface(bytes4)"));
+    bytes4 private constant INTERFACE_META_ID = type(IERC165).interfaceId;
 
     event TLDLocked(bytes32 indexed label);
 

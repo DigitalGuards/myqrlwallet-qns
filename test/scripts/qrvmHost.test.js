@@ -17,7 +17,7 @@ const HOST = [
     "",
     "qrvmc::Result QRVMHost::call(qrvmc_message const& _message) noexcept",
     "{",
-    "\tauto const stateBackup = accounts;",
+    "\tauto stateBackup = accounts;",
     "\tqrvmc::Result result = run();",
     "\tif (result.status_code != QRVMC_SUCCESS)",
     "\t\taccounts = stateBackup;",
@@ -47,7 +47,7 @@ test("the host patch swaps the ML-DSA fixture and rolls back logs of failed fram
 });
 
 test("the host patch refuses a host whose anchors moved", () => {
-    assert.throws(() => patchHostSource(HOST.replace("\tauto const stateBackup = accounts;\n", ""), ADAPTER), /exactly once/);
+    assert.throws(() => patchHostSource(HOST.replace("\tauto stateBackup = accounts;\n", ""), ADAPTER), /exactly once/);
     assert.throws(() => patchHostSource(HOST + HOST, ADAPTER), /exactly once/);
 });
 

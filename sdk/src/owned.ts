@@ -5,7 +5,7 @@ import {
   canonicalAddress,
   decodeAddress,
   decodeString,
-  hashText,
+  eventTopic,
   isRecord,
   quantity,
   toQuantity,
@@ -267,16 +267,18 @@ export async function listOwnedNames(
     }
   }
   const parent = nodeToHex(namehash("qrl"));
-  const eventTopic = `0x${bytes32Word(hashText("NewOwner(bytes32,bytes32,address)"))}`;
-  const transferTopic = `0x${bytes32Word(hashText("Transfer(bytes32,address)"))}`;
+  // Topic 0 is the whole 64-byte Keccak-512 hash of the event signature; an indexed bytes32
+  // is written into its word as it is, followed by 32 zero bytes.
+  const ownerTopic = eventTopic("NewOwner(bytes32,bytes32,address)");
+  const transferTopic = eventTopic("Transfer(bytes32,address)");
   const parentTopic = `0x${bytes32Word(parent)}`;
-  const nameTopic = `0x${bytes32Word(hashText("NameChanged(bytes32,string)"))}`;
+  const nameTopic = eventTopic("NameChanged(bytes32,string)");
   const resolver = requireContract(config, "QRLPublicResolver");
   const deploymentBlock = config.deploymentBlock ?? 1;
   if (!Number.isSafeInteger(deploymentBlock) || deploymentBlock <= 0)
     throw new Error("Deployment block must be a positive integer");
   const filters = [
-    { address: registry, topics: [eventTopic, parentTopic] },
+    { address: registry, topics: [ownerTopic, parentTopic] },
     { address: resolver, topics: [nameTopic] },
     { address: registry, topics: [transferTopic] },
   ];
@@ -334,7 +336,7 @@ export async function listOwnedNames(
     const [signature, node, label] = topics;
     if (
       typeof signature !== "string" ||
-      signature.toLowerCase() !== eventTopic ||
+      signature.toLowerCase() !== ownerTopic ||
       typeof node !== "string" ||
       node.toLowerCase() !== parentTopic ||
       !isHexBytes(label) ||

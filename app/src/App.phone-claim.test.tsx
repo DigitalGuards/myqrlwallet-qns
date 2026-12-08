@@ -9,9 +9,9 @@ import { isRecord } from "./rpc";
 import { readPendingClaim, savePendingClaim } from "./storage";
 import { approvals, WalletController, type PhoneHandoff } from "./wallet";
 
-const GENESIS = `0x${"a".repeat(64)}`;
+const GENESIS = `0x${"a".repeat(128)}`;
 const config = { ...localConfig, genesisHash: GENESIS };
-const HASH = `0x${"d".repeat(64)}`;
+const HASH = `0x${"d".repeat(128)}`;
 
 /** One chain, seen through two doors: the page's own node and the paired wallet. */
 class Net extends TestWallet {

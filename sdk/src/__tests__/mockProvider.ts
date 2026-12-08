@@ -1,7 +1,7 @@
 import {
   addressWord,
   bytes32Word,
-  hashText,
+  eventTopic,
   isRecord,
   selector,
   stringArgument,
@@ -88,7 +88,7 @@ export class MockChain implements RpcProvider {
     this.logs.push(
       this.positioned({
         address: config.contracts.QNSRegistry,
-        topics: [`0x${bytes32Word(hashText(signature))}`, ...topics],
+        topics: [eventTopic(signature), ...topics],
         data,
       }),
     );
@@ -97,7 +97,7 @@ export class MockChain implements RpcProvider {
     this.nameLogs.push(
       this.positioned({
         address: config.contracts.QRLPublicResolver,
-        topics: [`0x${bytes32Word(hashText(signature))}`, `0x${bytes32Word(node)}`],
+        topics: [eventTopic(signature), `0x${bytes32Word(node)}`],
         data,
       }),
     );
@@ -289,7 +289,7 @@ export class MockChain implements RpcProvider {
         type: tx.type,
         nonce: this.respond({ method: "qrl_getTransactionCount", params: [tx.from, "pending"] }),
       });
-      return `0x${this.sent.length.toString(16).padStart(64, "0")}`;
+      return `0x${this.sent.length.toString(16).padStart(128, "0")}`;
     }
     if (method === "qrl_getTransactionReceipt") {
       if (this.receiptPending) return null;
@@ -305,7 +305,7 @@ export class MockChain implements RpcProvider {
       }
       return {
         transactionHash: hash,
-        blockHash: `0x${"c".repeat(64)}`,
+        blockHash: `0x${"c".repeat(128)}`,
         blockNumber: "0x20",
         status: this.receiptStatus,
       };

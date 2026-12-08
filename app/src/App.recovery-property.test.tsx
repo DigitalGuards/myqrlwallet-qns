@@ -13,8 +13,8 @@ import {
   type TrackingMode,
 } from "./__tests__/recoveryCases";
 
-const hash = `0x${"d".repeat(64)}`;
-const earlierHash = `0x${"e".repeat(64)}`;
+const hash = `0x${"d".repeat(128)}`;
+const earlierHash = `0x${"e".repeat(128)}`;
 const ready = "alice.qrl is ready. It resolves to your address and is your primary name.";
 
 // All RPC is in memory. Earlier transactions have already completed every name record.
@@ -46,7 +46,7 @@ class RecoveryChain extends MockChain {
       if (args.params?.[0] === earlierHash)
         return Promise.resolve({
           transactionHash: earlierHash,
-          blockHash: `0x${"c".repeat(64)}`,
+          blockHash: `0x${"c".repeat(128)}`,
           blockNumber: "0x10",
           status: "0x1",
         });
@@ -57,7 +57,7 @@ class RecoveryChain extends MockChain {
       this.recordsUnavailable = this.failAfterCheck;
       return Promise.resolve({
         transactionHash: hash,
-        blockHash: `0x${"c".repeat(64)}`,
+        blockHash: `0x${"c".repeat(128)}`,
         blockNumber: "0x20",
         status: this.result === "confirmed" ? "0x1" : "0x0",
       });

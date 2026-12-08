@@ -17,7 +17,7 @@ afterEach(() => {
 });
 
 const steps: sdk.RegistrationStep[] = ["register", "resolver", "address", "name", "primary"];
-const hash = `0x${"d".repeat(64)}`;
+const hash = `0x${"d".repeat(128)}`;
 const third = `Q${"c".repeat(128)}`;
 
 async function mount(chain = new TestWallet()) {
@@ -147,7 +147,7 @@ describe("foreign owner refresh matrix", () => {
             ].includes(outcome)
               ? {
                   transactionHash: hash,
-                  blockHash: `0x${"e".repeat(64)}`,
+                  blockHash: `0x${"e".repeat(128)}`,
                   blockNumber: "0x20",
                   status: outcome === "reverted receipt" ? "0x0" : "0x1",
                 }

@@ -19,6 +19,12 @@ The in-tree `openzeppelin/access/Ownable.hyp` follows the OpenZeppelin v5 shape:
 - `reverseRegistrar/ReverseRegistrar.hyp` inherits `Controllable` once. Its `Ownable(addr).owner()` interface check remains.
 - `root/Root.hyp` and `reverseRegistrar/ReverseRegistrar.hyp` override `renounceOwnership` as a `pure` function that reverts with `RenounceOwnershipDisabled()` for every caller. Upstream inherits the OpenZeppelin function, which leaves the contract without an owner. The selector is unchanged; ownership moves only through `transferOwnership`. The in-tree `Ownable` keeps the upstream behavior.
 
+## Hyperion 0.4.0 selectors (December 2026)
+
+Since Hyperion 0.4.0 a function or error selector is the first four bytes of the Keccak-512 hash of its signature, an event's topic 0 is the whole 64-byte Keccak-512 hash, and `type(I).interfaceId` follows the new selectors. The `keccak256` builtin stays Keccak-256, so namehash, label hashes and reverse labels are unchanged.
+
+- `root/Root.hyp` sets `INTERFACE_META_ID` to `type(IERC165).interfaceId` (0x423fc3bb). Upstream writes `bytes4(keccak256("supportsInterface(bytes4)"))`, which is 0x01ffc9a7 and under 0.4.0 names no function of the contract. `Root.supportsInterface` answers true for 0x423fc3bb and false for 0x01ffc9a7.
+
 ## QRL 2.0 mapping getter safety
 
 The upstream public mappings `Controllable.controllers`, `Root.locked`, and `ResolverBase.recordVersions` use private backing mappings plus explicit typed getters. Their external names, parameter types, return types, selectors, and storage slots remain unchanged.
@@ -42,7 +48,7 @@ This source-level divergence preserves complete native 64-byte `address` and lef
 - The trusted reverse registrar is retained as the immutable `trustedReverseRegistrar`, with its authorization narrowed to `setName` only. `setAddr`, `setText`, `setContenthash` and `clearRecords` require node-owner authority; the registrar's trust grants access only to the name setter.
 - Authorization is narrowed to strict name-owner-only writes (`resolvers/QRLResolverAuthorization.hyp`): upstream `PublicResolver`'s operator approvals (`setApprovalForAll`) and per-name delegates (`approve`) are removed, and `ENSRegistry.isApprovedForAll` is not consulted. Note the asymmetry: `ReverseRegistrar` still honors registry operator approvals for reverse claims. Whether resolver writes should honor registry operator approvals is an open design decision.
 - `addr(bytes32)` returns the native 64-byte address in one 64-byte ABI word. The upstream multichain profile (`IAddressResolver`, `addr(node,coinType)`, the `AddressChanged` event, `versionable_addresses`) is omitted; `setAddr` emits `AddrChanged` only. Event-sourced indexers built on the upstream schema must key on `AddrChanged`.
-- `supportsInterface` still advertises the upstream ENS interface IDs (`IAddrResolver` 0x3b3b57de and peers) although the `addr` payload is 64 bytes wide. On QRVM every ABI word is 64 bytes, so native clients are unaffected; tooling ported from 32-byte chains must not decode these replies with the Ethereum ABI. Minting QRL-specific interface IDs is an open design decision.
+- `supportsInterface` advertises the upstream ENS interfaces with the ids Hyperion 0.4.0 computes from Keccak-512 selectors: `IAddrResolver` is 0x7714d97b (ENS: 0x3b3b57de) and ERC-165 itself is 0x423fc3bb (ENS: 0x01ffc9a7). A client ported from Ethereum must query these ids. The `addr` payload is 64 bytes wide: on QRVM every ABI word is 64 bytes, so native clients are unaffected, and tooling ported from 32-byte chains must not decode these replies with the Ethereum ABI. Minting QRL-specific interface IDs is an open design decision.
 - `Multicallable`, `ReverseClaimer`, `ABIResolver`, `DNSResolver`, `InterfaceResolver`, and `PubkeyResolver` are out of scope.
 
 ## Registrar (custom `registry/FIFSQRLRegistrar.hyp`)

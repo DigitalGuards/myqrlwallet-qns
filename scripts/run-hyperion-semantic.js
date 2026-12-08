@@ -22,7 +22,7 @@ const hyptestBinary =
     process.env.HYPERION_HYPTEST || path.join(hyperionRoot, "build", "test", "hyptest");
 const qrvmoneLibrary =
     process.env.QRVMONE_LIBRARY ||
-    path.join(qrvmoneRoot, "build", "lib", "libqrvmone.so.0.11.0");
+    path.join(qrvmoneRoot, "build", "lib", "libqrvmone.so");
 
 const MODES = [
     { viaIR: false, optimize: false, label: "default legacy" },
@@ -125,6 +125,16 @@ function linkStandardSuites(testRoot) {
     }
 }
 
+// Since Hyperion 0.4.0 a single-pipeline test must state why it runs on one
+// code generator only.
+const PIPELINE_REASON = "// compileViaYulReason: the QNS runner writes one copy of the suite per code generator\n";
+
+function singlePipeline(source, viaIR) {
+    const setting = "// compileViaYul: false\n";
+    assert.ok(source.includes(setting), "a QNS suite must declare compileViaYul: false on its own line");
+    return source.replace(setting, `// compileViaYul: ${viaIR ? "true" : "false"}\n${PIPELINE_REASON}`);
+}
+
 // Writes every suite twice, once per code generator. Templates receive their
 // generated values (SDK vectors, ML-DSA-87 vectors) before they are written.
 function createTestTree(suites = { [ACCESSOR_SUITE]: fs.readFileSync(semanticSource, "utf8") }) {
@@ -137,11 +147,8 @@ function createTestTree(suites = { [ACCESSOR_SUITE]: fs.readFileSync(semanticSou
     for (const [name, source] of Object.entries(suites)) {
         assert.match(source, /compileViaYul: false/, `${name} must declare compileViaYul: false`);
         assert.doesNotMatch(source, /\{\{[A-Za-z0-9_]+\}\}/, `${name} has an unfilled template value`);
-        fs.writeFileSync(path.join(suiteRoot, `${name}.hyp`), source);
-        fs.writeFileSync(
-            path.join(suiteRoot, `${name}ViaIR.hyp`),
-            source.replace("compileViaYul: false", "compileViaYul: true")
-        );
+        fs.writeFileSync(path.join(suiteRoot, `${name}.hyp`), singlePipeline(source, false));
+        fs.writeFileSync(path.join(suiteRoot, `${name}ViaIR.hyp`), singlePipeline(source, true));
     }
     return temporaryRoot;
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { bytes32Word, hashText, isRecord, selector, stringArgument } from "./abi.js";
+import { bytes32Word, eventTopic, isRecord, selector, stringArgument } from "./abi.js";
 import { namehash, nodeToHex } from "./namehash.js";
 import { LOGLESS_HINT_CHECKS, listOwnedNames } from "./owned.js";
 import { registrationName } from "./registration.js";
@@ -202,7 +202,7 @@ describe("owned names pre-filtered on log data", () => {
       {
         address: config.contracts.QNSRegistry,
         topics: [
-          `0x${bytes32Word(hashText("Transfer(bytes32,address)"))}`,
+          eventTopic("Transfer(bytes32,address)"),
           `0x${bytes32Word(registrationName("mine").node)}`,
         ],
         data: "0x01",
@@ -218,7 +218,7 @@ describe("owned names pre-filtered on log data", () => {
           args.method === "qrl_getLogs" &&
           isRecord(filter) &&
           Array.isArray(filter.topics) &&
-          filter.topics[0] === `0x${bytes32Word(hashText("Transfer(bytes32,address)"))}`
+          filter.topics[0] === eventTopic("Transfer(bytes32,address)")
         )
           return Promise.resolve([item]);
         return super.request(args);

@@ -12,14 +12,16 @@ const TEXT_KEYS = Object.freeze(["url", "avatar", ""]);
 const VIEW_SENDER = W.ACTORS.admin;
 const ADDRESS_POOL = Object.freeze([...Object.values(W.ACTORS), ...Object.values(W.CONTRACTS), W.ZERO]);
 // ERC-165, the resolver profiles, versioning, the omitted multichain profile, and invalid ids.
+// Keccak-512 ids (Hyperion 0.4.0), then the Keccak-256 ERC-165 id that no contract answers now.
 const INTERFACE_IDS = Object.freeze([
+    "423fc3bb",
+    "7714d97b",
+    "f457c9ba",
+    "10cb9795",
+    "0119ae68",
+    "8f19d136",
+    "1295d416",
     "01ffc9a7",
-    "3b3b57de",
-    "59d1d43c",
-    "bc1c58d1",
-    "691f3431",
-    "d700ff33",
-    "f1cb7e06",
     "ffffffff",
     "00000000",
 ]);

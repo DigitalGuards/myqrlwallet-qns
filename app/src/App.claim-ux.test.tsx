@@ -205,7 +205,7 @@ describe("claim explanations", () => {
         update: {
           step: "address",
           status: hasHash ? "pending" : "approval",
-          ...(hasHash ? { hash: `0x${"d".repeat(64)}` } : {}),
+          ...(hasHash ? { hash: `0x${"d".repeat(128)}` } : {}),
         },
       });
       const { chain } = await mount();

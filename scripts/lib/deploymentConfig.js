@@ -6,7 +6,7 @@ async function loadDeploymentConfig(configPath) {
         throw new Error("Set QNS_CONFIG to an existing target network configuration");
     }
     if (configPath.endsWith(".example.json")) {
-        throw new Error("Select an ignored deployment config, such as config/testnet-v3.json");
+        throw new Error("Select an ignored deployment config, such as config/testnet-512.json");
     }
     if (!fs.existsSync(configPath)) {
         throw new Error("Create the requested deployment configuration first");

@@ -1,6 +1,6 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { keccak256, utf8ToHex } = require("@theqrl/web3-utils");
+const { keccak_512 } = require("@noble/hashes/sha3.js");
 const { createScanCache, governancePolicy, readPowerState } = require("../../scripts/lib/governance");
 const { runHandoff } = require("../../scripts/lib/handoff");
 const { checkPowers } = require("../../scripts/lib/checkPowers");
@@ -12,8 +12,10 @@ const check = (fixture) => checkPowers({ ...fixture, log: () => {} });
 test("event queries match independent native signatures and the root parent topic", async () => {
     const fixture = await governanceMock();
     await preview(fixture);
-    const controllerTopic = "0x4c97694570a07277810af7e5669ffd5f6a2d6b74b6e9a274b8b870fd5114cf87" + "0".repeat(64);
-    const ownerTopic = keccak256(utf8ToHex("NewOwner(bytes32,bytes32,address)")) + "0".repeat(64);
+    // Topic 0 is the whole 64-byte Keccak-512 hash of the event signature.
+    const topic = (signature) => `0x${Buffer.from(keccak_512(Buffer.from(signature, "utf8"))).toString("hex")}`;
+    const controllerTopic = topic("ControllerChanged(address,bool)");
+    const ownerTopic = topic("NewOwner(bytes32,bytes32,address)");
     assert.equal(CONTROLLER_TOPIC, controllerTopic);
     assert.equal(NEW_OWNER_TOPIC, ownerTopic);
     for (const query of fixture.logQueries) {

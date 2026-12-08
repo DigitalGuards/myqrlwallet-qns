@@ -3,7 +3,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const test = require("node:test");
-const { keccak256, utf8ToHex } = require("@theqrl/web3-utils");
+const { keccak_512 } = require("@noble/hashes/sha3.js");
 const { loadSdk } = require("../../scripts/lib/sdk");
 const { checkPowers } = require("../../scripts/lib/checkPowers");
 const { governanceMock } = require("./helpers/governanceMock");
@@ -19,7 +19,7 @@ const SIGNER = addr("aa");
 const OWNER = addr("bb");
 const SECRET = "token-secret-123";
 const makeConfig = (extra = {}) => ({
-    network: "Plan fixture", chainId: 3151999, tld: "qrl", qrl2PrecompileSet: "qrl2-pq-v1", genesisHash: `0x${"12".repeat(32)}`,
+    network: "Plan fixture", chainId: 3151999, tld: "qrl", qrl2PrecompileSet: "qrl2-pq-v1", genesisHash: `0x${"12".repeat(64)}`,
     rpcUrl: `https://rpc.example.test/${SECRET}`, deployer: SIGNER, contracts: { ...CONTRACTS }, ...extra,
 });
 const word = (address) => address.slice(1);
@@ -129,7 +129,9 @@ test("--deploy deploys, verifies and prints the exact grant call without sending
     const { lines, log } = collect();
     const config = makeConfig({ powerCheck: { reverseControllers: [OWNER] } });
     const plan = await runControllerPlan({ config, sdk, mode: parseArguments(["--deploy"], {}), chain, log });
-    const selector = keccak256(utf8ToHex("setController(address,bool)")).slice(0, 10);
+    // Hyperion 0.4.0 selector: the first four bytes of the Keccak-512 hash (hypc prints af3ec70f).
+    const selector = `0x${Buffer.from(keccak_512(Buffer.from("setController(address,bool)", "utf8"))).subarray(0, 4).toString("hex")}`;
+    assert.equal(selector, "0xaf3ec70f");
     const data = selector + word(CONTROLLER) + wordOf(1n);
     assert.deepEqual(chain.events, [
         "network",
@@ -201,6 +203,12 @@ test("the command line plans a record on disk as a dry run without a signer or d
     assert.equal(plan.controller, null);
     assert.match(lines.join("\n"), /Dry run: nothing was deployed or sent\./);
     assert.equal(lines.join("\n").includes(SECRET), false);
+});
+
+test("a seed file without --deploy is refused before the record is read", async () => {
+    const { main } = require("../../scripts/plan-controller-deploy");
+    await assert.rejects(main(["--seed-file", "/keys/deployer.seed"]), /--seed-file needs --deploy/);
+    await assert.rejects(main(["--deploy", "--seed-file"]), /needs the path of the deployer seed file/);
 });
 
 // The planner's powerCheck entry goes through the real power check.
@@ -308,14 +316,14 @@ const address128 = (hex) => `Q${hex.repeat(Math.ceil(128 / hex.length)).slice(0,
 
 test("regression: a path segment of the proxy shape does not cut the network name in the header", async () => {
     const sdk = await loadSdk();
-    const config = makeConfig({ network: "testnet-v3-private", rpcUrl: "https://rpc.example.org/api/qrl-rpc/testnet" });
+    const config = makeConfig({ network: "testnet-512", rpcUrl: "https://rpc.example.org/api/qrl-rpc/testnet" });
     const plain = collect();
     const redacted = collect();
     const redact = makeRedactor(config.rpcUrl, { network: config.network, chainId: config.chainId });
     await runControllerPlan({ config, sdk, mode: parseArguments([], {}), log: plain.log });
     await runControllerPlan({ config, sdk, mode: parseArguments([], {}), log: (line) => redacted.log(redact(line)) });
     assert.deepEqual(redacted.lines, plain.lines);
-    assert.match(redacted.lines[0], /\(testnet-v3-private, chain 3151999\)/);
+    assert.match(redacted.lines[0], /\(testnet-512, chain 3151999\)/);
 });
 
 test("regression: short path segments leave printed addresses alone", () => {
@@ -423,8 +431,8 @@ test("secrets glued to a hyphen or underscore are removed, short parts keep thei
     const redact = makeRedactor(`https://rpc.example.org/v2/${token}`);
     assert.equal(redact(`key_${token} and ${token}-1`), "key_<redacted> and <redacted>-1");
     assert.equal(makeRedactor("https://abc/")("ENOTFOUND srv-abc"), "ENOTFOUND srv-<redacted>");
-    const header = makeRedactor("https://rpc.example.org/api/qrl-rpc/testnet", { network: "testnet-v3-private", chainId: 1 });
-    assert.equal(header("plan (testnet-v3-private, chain 1)"), "plan (testnet-v3-private, chain 1)");
+    const header = makeRedactor("https://rpc.example.org/api/qrl-rpc/testnet", { network: "testnet-512", chainId: 1 });
+    assert.equal(header("plan (testnet-512, chain 1)"), "plan (testnet-512, chain 1)");
 });
 
 test("query keys stay, query values go, and percent forms match in either case", () => {
@@ -444,13 +452,13 @@ test("regression: a short token is removed beside a hyphen, an underscore or a p
 });
 
 test("regression: the network name and chain id of the record are not secrets on their own", () => {
-    const chain = 3151909;
+    const chain = 3151910;
     assert.equal(
-        makeRedactor("https://rpc.example.org/api/qrl-rpc/testnet", { network: "testnet-v3-private", chainId: chain })(`(testnet-v3-private, chain ${chain})`),
-        `(testnet-v3-private, chain ${chain})`,
+        makeRedactor("https://rpc.example.org/api/qrl-rpc/testnet", { network: "testnet-512", chainId: chain })(`(testnet-512, chain ${chain})`),
+        `(testnet-512, chain ${chain})`,
     );
     assert.equal(makeRedactor(`https://rpc.example.org/${chain}`, { network: "testnet", chainId: chain })(`(testnet, chain ${chain})`), `(testnet, chain ${chain})`);
-    assert.equal(makeRedactor("https://rpc.example.org/testnet", { network: "testnet-v3", chainId: 1 })("QRL testnet"), "QRL testnet");
+    assert.equal(makeRedactor("https://rpc.example.org/testnet", { network: "testnet-512", chainId: 1 })("QRL testnet"), "QRL testnet");
     // Inside a whole form of the address they still go.
     assert.equal(makeRedactor("https://rpc.example.org/api/testnet", { network: "testnet", chainId: 1 })("GET https://rpc.example.org/api/testnet"), "GET <redacted>");
 });

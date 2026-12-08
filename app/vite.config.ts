@@ -11,7 +11,7 @@ function networkConfig(): Plugin {
   const path = resolve(
     import.meta.dirname,
     "..",
-    process.env.QNS_CONFIG ?? "config/testnet-v3.example.json",
+    process.env.QNS_CONFIG ?? "config/testnet-512.example.json",
   );
   const read = () => {
     const value: unknown = JSON.parse(readFileSync(path, "utf8"));

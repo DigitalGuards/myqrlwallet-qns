@@ -3,15 +3,16 @@
 //
 // Usage:
 //   npm run sdk:build
-//   QNS_CONFIG=config/local-qip55.json npm run register -- alice
+//   QNS_CONFIG=config/<record>.json npm run register -- alice --seed-file <path>
 //
-// Set TESTNET_SEED, or use QNS_PUBLIC_DEV_ACCOUNT on the local Kurtosis network.
+// The caller's seed comes from a file (--seed-file or QNS_DEPLOYER_SEED_FILE), from
+// TESTNET_SEED, or on the local Kurtosis network from QNS_PUBLIC_DEV_ACCOUNT.
 
 const fs = require("fs");
 const path = require("path");
 
 const { Web3 } = require("@theqrl/web3");
-const { loadDeployerFromEnvironment } = require("./lib/loadDeployer");
+const { loadDeployerFromEnvironment, takeSeedFileArgument } = require("./lib/loadDeployer");
 const { assertNetworkIdentity } = require("./lib/networkIdentity");
 const { loadSdk } = require("./lib/sdk");
 const { registrationHashes } = require("./lib/registrationHashes");
@@ -77,7 +78,9 @@ async function main(options = {}) {
     const configPath = env.QNS_CONFIG
         ? path.resolve(repoRoot, env.QNS_CONFIG)
         : path.join(repoRoot, "config", "local-qip55.json");
-    const requestedLabel = options.requestedLabel ?? process.argv[2] ?? "alice";
+    const { seedFile, rest } = takeSeedFileArgument(options.argv ?? (injected ? [] : process.argv.slice(2)));
+    if (rest.length > 1) throw new Error("Usage: register-and-resolve.js [label] [--seed-file <path>]");
+    const requestedLabel = options.requestedLabel ?? rest[0] ?? "alice";
     const forwardOnlyValue = env.QNS_FORWARD_ONLY || "0";
     if (forwardOnlyValue !== "0" && forwardOnlyValue !== "1") {
         throw new Error("QNS_FORWARD_ONLY must be 0 or 1");
@@ -123,7 +126,9 @@ async function main(options = {}) {
         repoRoot,
         rpcUrl: config.rpcUrl,
         chainId,
+        genesisHash: config.genesisHash,
         env,
+        seedFile,
     });
     console.log(`Caller:     ${account.address}`);
 

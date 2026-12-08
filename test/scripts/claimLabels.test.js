@@ -2,14 +2,15 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
-const { keccak256, utf8ToHex } = require("@theqrl/web3-utils");
+const { keccak_512 } = require("@noble/hashes/sha3.js");
 const { loadSdk } = require("../../scripts/lib/sdk");
 
 const root = path.resolve(__dirname, "../..");
 const vectors = JSON.parse(fs.readFileSync(path.join(root, "test/vectors/claim-labels.json"), "utf8"));
 const suite = fs.readFileSync(path.join(root, "test/hyperion/semantic/QNSClaimController.hyp"), "utf8");
 const labelBytes = (vector) => (vector.labelHex !== undefined ? Buffer.from(vector.labelHex, "hex") : Buffer.from(vector.label, "utf8"));
-const selector = (signature) => keccak256(utf8ToHex(signature)).slice(2, 10);
+// Hyperion 0.4.0 selectors: the first four bytes of the Keccak-512 hash of the signature.
+const selector = (signature) => Buffer.from(keccak_512(Buffer.from(signature, "utf8"))).subarray(0, 4).toString("hex");
 const ERROR_SIGNATURES = {
     EmptyLabel: "EmptyLabel()",
     LabelTooLong: "LabelTooLong(uint256)",

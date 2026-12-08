@@ -232,7 +232,7 @@ it.each(["replaced", "incomplete", "verification-failed"] as const)(
   "retains %s and recovery choices after reload and tracking the same hash",
   async (status) => {
     const chain = new MockChain();
-    const hash = `0x${"d".repeat(64)}`;
+    const hash = `0x${"d".repeat(128)}`;
     savePendingClaim(config, {
       name: "alice.qrl",
       account: ACCOUNT,
@@ -312,7 +312,7 @@ it("stops the network wait as soon as a receipt arrives while record verificatio
 it.each(["unconfirmed", "replaced"] as const)(
   "keeps a late matching hash consistent with %s",
   async (status) => {
-    const hash = `0x${"d".repeat(64)}`;
+    const hash = `0x${"d".repeat(128)}`;
     savePendingClaim(config, {
       name: "alice.qrl",
       account: ACCOUNT,

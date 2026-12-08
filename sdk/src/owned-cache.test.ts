@@ -318,7 +318,7 @@ describe("incremental owned-name scan", () => {
     const cache = new OwnedLogCache();
     await list(chain, cache);
     chain.getLogsCalls = [];
-    const nextGenesis = `0x${"f".repeat(64)}`;
+    const nextGenesis = `0x${"f".repeat(128)}`;
     const nextConfig = { ...config, genesisHash: nextGenesis };
     const origRequest = chain.request.bind(chain);
     chain.request = (args) =>

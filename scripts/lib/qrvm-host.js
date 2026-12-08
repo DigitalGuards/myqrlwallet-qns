@@ -30,11 +30,11 @@ const vmLibrary = path.resolve(
         path.join(repoRoot, "..", "qrvmone", "build", "lib", "libqrvmone.so")
 );
 
-// Reviewed upstream host sources (Hyperion 302c8805). A different host must be
-// reviewed against both patches before these pins move.
+// Reviewed upstream host sources (Hyperion 0.4.0, commit 52ac0409). A different
+// host must be reviewed against both patches before these pins move.
 const REVIEWED_HOST_SOURCES = {
-    "test/QRVMHost.cpp": "441b08f07c2edc18c008d8dd5cb75728362514c8262b6ded0a0a424c026313ce",
-    "test/QRVMHost.h": "d29b3bb8e777a4b67a4a1452f15ca1c3e05ce76d3117c9072459f4a550ac8824",
+    "test/QRVMHost.cpp": "2311e47a3849e515cad4161b8e3edeaefa7321b9250cee161bbe3217f92301a9",
+    "test/QRVMHost.h": "f95257bbb6b9f73941a4b8d88a19678b7b9c20f2c2ab8bbf3a75c56a8e4f8ae2",
 };
 
 const sha256 = (value) => crypto.createHash("sha256").update(value).digest("hex");
@@ -61,8 +61,8 @@ function patchHostSource(source, adapter) {
     patched = patched.slice(0, start) + adapter.trimEnd() + "\n\n" + patched.slice(end);
     patched = replaceOnce(
         patched,
-        "\tauto const stateBackup = accounts;\n",
-        "\tauto const stateBackup = accounts;\n\tauto const logCheckpoint = recorded_logs.size();\n",
+        "\tauto stateBackup = accounts;\n",
+        "\tauto stateBackup = accounts;\n\tauto const logCheckpoint = recorded_logs.size();\n",
         "log checkpoint"
     );
     patched = replaceOnce(

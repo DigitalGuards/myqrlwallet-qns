@@ -13,7 +13,7 @@ import {
 } from "./registration.js";
 import { reverseNodeFor } from "./resolver.js";
 
-const hash = `0x${"d".repeat(64)}`;
+const hash = `0x${"d".repeat(128)}`;
 const pending: TransactionUpdate = { step: "register", status: "unconfirmed", hash, nonce: "0x7" };
 const transports: ("relay" | "extension")[] = ["relay", "extension"];
 
@@ -32,7 +32,7 @@ class RecoveryChain extends MockChain {
         this.mined
           ? {
               transactionHash: hash,
-              blockHash: `0x${"c".repeat(64)}`,
+              blockHash: `0x${"c".repeat(128)}`,
               blockNumber: "0x20",
               status: "0x1",
             }
@@ -108,7 +108,7 @@ describe("transaction recovery", () => {
         },
       }),
     ).rejects.toThrow(TransactionMismatchError);
-    const submittedHash = `0x${"1".padStart(64, "0")}`;
+    const submittedHash = `0x${"1".padStart(128, "0")}`;
     expect(
       updates
         .filter((update) => update.hash !== undefined)
@@ -175,7 +175,7 @@ describe("transaction recovery", () => {
     { chainId: undefined },
     { nonce: "0x8" },
     { value: "0x1" },
-    { hash: `0x${"e".repeat(64)}` },
+    { hash: `0x${"e".repeat(128)}` },
   ])("rejects a recovery transaction with mismatched fields: %j", async (patch) => {
     const provider = new RecoveryChain();
     const expected = registrationTransaction("alice", ACCOUNT, "register", config);
@@ -251,7 +251,7 @@ describe("transaction recovery", () => {
     expect(updates[0]).toEqual({ step: "register", status: "approval" });
     expect(updates.at(-1)).toMatchObject({
       nonce: "0x7",
-      hash: provider.sent.length.toString(16).padStart(66, "0").replace(/^00/, "0x"),
+      hash: provider.sent.length.toString(16).padStart(130, "0").replace(/^00/, "0x"),
     });
     expect(provider.sent[0]?.nonce).toBe("0x7");
     const request = provider.calls.find((call) => call.method === "qrl_sendTransaction");
@@ -322,7 +322,7 @@ describe("transaction recovery", () => {
       step: "register",
       status: "unconfirmed",
     });
-    expect(update.hash).toMatch(/^0x[0-9a-f]{64}$/);
+    expect(update.hash).toMatch(/^0x[0-9a-f]{128}$/);
     expect(update).not.toHaveProperty("nonce");
     provider.confirmedNonce = 8n;
     expect(await checkRegistrationTransaction("alice", ACCOUNT, update, { config, provider })).toBe(
@@ -428,8 +428,8 @@ describe("name state recovery", () => {
           return Promise.resolve(
             this.receiptCalls >= 2
               ? {
-                  transactionHash: `0x${"e".repeat(64)}`,
-                  blockHash: `0x${"c".repeat(64)}`,
+                  transactionHash: `0x${"e".repeat(128)}`,
+                  blockHash: `0x${"c".repeat(128)}`,
                   blockNumber: "0x20",
                   status: "0x1",
                 }
@@ -447,7 +447,7 @@ describe("name state recovery", () => {
   });
 
   it("accepts mixed-case transaction hashes across receipt verification", async () => {
-    const upperHash = `0x${"D".repeat(64)}`;
+    const upperHash = `0x${"D".repeat(128)}`;
     const provider = new RecoveryChain();
     provider.mined = true;
     const mixedPending: TransactionUpdate = {

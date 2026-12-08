@@ -3,7 +3,7 @@
 // test host assigns. Addresses are 128 lowercase hex characters (64 bytes).
 const fs = require("node:fs");
 const path = require("node:path");
-const { keccak } = require("./abi64");
+const { keccak, keccak512 } = require("./abi64");
 
 const ZERO = "00".repeat(64);
 const MAX = "ff".repeat(64);
@@ -72,8 +72,10 @@ const NODES = (() => {
     });
 })();
 
-// CREATE addresses as the hyptest QRVMHost derives them: keccak over its
-// fixed list prefix, the 64-byte sender and the RLP nonce, right-aligned.
+// CREATE addresses as the Hyperion 0.4.0 hyptest QRVMHost derives them:
+// keccak512("QRL-ADDR-v1" || RLP([sender64, nonce])), all 64 bytes, where the
+// list and the 64-byte sender take long-form lengths. The nonce is the creator's
+// nonce before the creation consumes it; an account starts at 0.
 function rlpNonce(nonce) {
     if (nonce === 0) return Buffer.from([0x80]);
     if (nonce <= 0x7f) return Buffer.from([nonce]);
@@ -83,20 +85,21 @@ function rlpNonce(nonce) {
 function createAddress(sender, nonce) {
     const encodedNonce = rlpNonce(nonce);
     const preimage = Buffer.concat([
-        Buffer.from([0xc0 + 49 + encodedNonce.length, 0xb0]),
+        Buffer.from("QRL-ADDR-v1", "ascii"),
+        Buffer.from([0xf8, 2 + 64 + encodedNonce.length, 0xb8, 64]),
         Buffer.from(sender, "hex"),
         encodedNonce,
     ]);
-    return "00".repeat(32) + keccak(preimage).toString("hex");
+    return keccak512(preimage).toString("hex");
 }
 
 const CONTRACTS = Object.freeze({
-    registry: createAddress(ACTORS.admin, 1),
-    root: createAddress(ACTORS.admin, 2),
-    fifs: createAddress(ACTORS.admin, 3),
-    rr: createAddress(ACTORS.admin, 4),
-    resolver: createAddress(ACTORS.admin, 5),
-    verifier: createAddress(ACTORS.admin, 6),
+    registry: createAddress(ACTORS.admin, 0),
+    root: createAddress(ACTORS.admin, 1),
+    fifs: createAddress(ACTORS.admin, 2),
+    rr: createAddress(ACTORS.admin, 3),
+    resolver: createAddress(ACTORS.admin, 4),
+    verifier: createAddress(ACTORS.admin, 5),
 });
 
 const ARTIFACT_NAMES = Object.freeze({

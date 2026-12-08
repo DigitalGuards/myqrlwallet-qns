@@ -11,9 +11,10 @@
 //   npm run compile && QNS_CONFIG=config/local-qip55.json npm run deploy:testnet
 //   QNS_BEHAVIOR=1 QNS_PUBLIC_DEV_ACCOUNT=0 npm run test:behavior
 //
-// Requires a funded owned primary and a separate owned counterparty:
-// TESTNET_SEED and QNS_BEHAVIOR_SECOND_SEED on private Testnet v3.
-// Explicit public fixture selectors remain restricted to local Kurtosis.
+// Requires a funded owned primary and a separate owned counterparty. On another
+// network: QNS_DEPLOYER_SEED_FILE (or TESTNET_SEED) and QNS_BEHAVIOR_SECOND_SEED_FILE
+// (or QNS_BEHAVIOR_SECOND_SEED). Explicit public fixture selectors remain restricted
+// to local Kurtosis.
 // The suite registers fresh run-scoped labels and never touches existing names.
 
 const assert = require("node:assert/strict");
@@ -48,7 +49,9 @@ if (process.env.QNS_BEHAVIOR !== "1") {
 
     const loadJson = (p) => JSON.parse(fs.readFileSync(p, "utf8"));
 
-    test("contract behavior suite", { timeout: 600000 }, async (t) => {
+    // Each write waits for its block: the suite sends 13 transactions, and on a network with
+    // 60-second slots that alone takes 13 minutes or more.
+    test("contract behavior suite", { timeout: 1800000 }, async (t) => {
         const config = loadJson(configPath);
         const web3 = new Web3(config.rpcUrl);
         const chainId = Number(await assertNetworkIdentity(web3, config));
@@ -58,12 +61,14 @@ if (process.env.QNS_BEHAVIOR !== "1") {
             repoRoot,
             rpcUrl: config.rpcUrl,
             chainId,
+            genesisHash: config.genesisHash,
             env: process.env,
         });
         const bob = loadBehaviorCounterparty(web3, {
             repoRoot,
             rpcUrl: config.rpcUrl,
             chainId,
+            genesisHash: config.genesisHash,
             env: process.env,
         });
         assert.notEqual(

@@ -145,10 +145,10 @@ for (const kind of ["chain", "genesis", "missing genesis", "chain drift", "genes
         const fixture = await governanceMock();
         let checks = 0;
         if (kind === "chain") fixture.web3.qrl.getChainId = async () => 1n;
-        if (kind === "genesis") fixture.web3.qrl.getBlock = async () => ({ hash: `0x${"00".repeat(32)}` });
+        if (kind === "genesis") fixture.web3.qrl.getBlock = async () => ({ hash: `0x${"00".repeat(64)}` });
         if (kind === "missing genesis") delete fixture.config.genesisHash;
         if (kind === "chain drift") fixture.web3.qrl.getChainId = async () => ++checks === 1 ? 3151999n : 1n;
-        if (kind === "genesis drift") fixture.web3.qrl.getBlock = async () => ({ hash: ++checks === 1 ? fixture.config.genesisHash : `0x${"00".repeat(32)}` });
+        if (kind === "genesis drift") fixture.web3.qrl.getBlock = async () => ({ hash: ++checks === 1 ? fixture.config.genesisHash : `0x${"00".repeat(64)}` });
         await assert.rejects(run(fixture), /chainId|genesis|Select chain/);
         assert.equal(fixture.writes.length, 0);
     });
@@ -208,7 +208,7 @@ test("hash binds canonical configuration and every ordered transaction field", a
     }
     assert.notEqual(hash(undefined, undefined, [...plan.transactions].reverse()), plan.hash);
     assert.notEqual(hash({ ...fixture.config, chainId: 1 }), plan.hash);
-    assert.notEqual(hash({ ...fixture.config, genesisHash: `0x${"ab".repeat(32)}` }), plan.hash);
+    assert.notEqual(hash({ ...fixture.config, genesisHash: `0x${"ab".repeat(64)}` }), plan.hash);
     assert.notEqual(hash(undefined, { ...policy, deployer: OTHER }), plan.hash);
     assert.notEqual(hash(undefined, { ...policy, handoff: { ...policy.handoff, lockLabels: [] } }), plan.hash);
     for (const contract of Object.keys(CONTRACTS)) {
@@ -287,6 +287,33 @@ for (const equals of [false, true]) {
         assert.equal(fixture.writes.length, 7);
     });
 }
+
+test("execute hands the seed file argument and the shell's seed file variable to the key loader", async () => {
+    const fixture = await governanceMock();
+    const plan = await preview(fixture);
+    let seen;
+    const cli = loadCli("handoff.js", fixture, {
+        "node:fs": { readFileSync() { throw Object.assign(new Error("no .env"), { code: "ENOENT" }); } },
+        "./lib/loadDeployer": { loadDeployerFromEnvironment(web3, options) { seen = options; return { address: DEPLOYER }; } },
+        "./lib/handoff": { runHandoff: (options) => runHandoff({ ...options, log: quiet }) },
+    });
+    cli.process.env.QNS_DEPLOYER_SEED_FILE = "/keys/deployer.seed";
+    await cli.main(["--execute", plan.hash, "--seed-file", "/keys/deployer.seed"]);
+    assert.equal(seen.seedFile, "/keys/deployer.seed");
+    assert.deepEqual({ ...seen.env }, { QNS_DEPLOYER_SEED_FILE: "/keys/deployer.seed" });
+    assert.equal(seen.genesisHash, fixture.config.genesisHash);
+    assert.equal(fixture.writes.length, 7);
+});
+
+test("a seed file without --execute is a usage error and loads nothing", async () => {
+    const fixture = await governanceMock();
+    const cli = loadCli("handoff.js", fixture, {
+        "./lib/loadDeployer": { loadDeployerFromEnvironment() { assert.fail("Loaded signer"); } },
+    });
+    await assert.rejects(cli.main(["--seed-file", "/keys/deployer.seed"]), /Usage: --seed-file needs --execute/);
+    await assert.rejects(cli.main(["--dry-run", "--seed-file=/keys/deployer.seed"]), /Usage: --seed-file needs --execute/);
+    assert.equal(fixture.writes.length, 0);
+});
 
 test("all unsupported CLI arguments are usage errors with exit code one", async () => {
     const fixture = await governanceMock();

@@ -14,6 +14,7 @@ import {
   assertNetwork,
   canonicalAddress,
   isDeployed,
+  isHash,
   listOwnedNames,
   OwnedLogCache,
   normalize,
@@ -790,7 +791,7 @@ export function App({
             call.then(
               (result) => {
                 if (savedClaim(account)?.attemptId !== attemptId) return;
-                if (typeof result === "string" && /^0x[0-9a-fA-F]{64}$/.test(result)) {
+                if (isHash(result)) {
                   autoCheck.current = result;
                   recordSubmission(
                     scope,
@@ -1621,7 +1622,7 @@ export function App({
                     />
                     <button
                       className="secondary mt-4 w-full"
-                      disabled={checkingPending || !/^0x[0-9a-fA-F]{64}$/.test(recoveryHash)}
+                      disabled={checkingPending || !isHash(recoveryHash)}
                       onClick={() => {
                         const next = { ...pending, trackedHash: recoveryHash };
                         setPending(next);

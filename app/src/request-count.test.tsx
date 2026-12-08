@@ -8,7 +8,7 @@ import {
   MockChain,
 } from "../../sdk/src/__tests__/mockProvider";
 
-const config = { ...baseConfig, genesisHash: `0x${"a".repeat(64)}` };
+const config = { ...baseConfig, genesisHash: `0x${"a".repeat(128)}` };
 const controllerRecord = {
   ...config,
   contracts: { ...config.contracts, QRLRegistrarController: CONTROLLER },
@@ -31,7 +31,7 @@ class Big extends MockChain {
       const tag = args.params?.[0];
       if (tag === "finalized")
         return Promise.resolve({ number: `0x${(this.head() - 22n).toString(16)}` });
-      return Promise.resolve({ hash: `0x${"a".repeat(64)}`, number: "0x0" });
+      return Promise.resolve({ hash: `0x${"a".repeat(128)}`, number: "0x0" });
     }
     if (args.method === "qrl_getLogs") {
       return super.request(args).then((logs) => {

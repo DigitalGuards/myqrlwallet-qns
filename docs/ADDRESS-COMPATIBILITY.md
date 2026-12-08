@@ -40,4 +40,4 @@ The contract and SDK implement the same algorithm. This is a width-adjusted ENSI
 
 ## Compatibility boundary
 
-Function signatures such as `addr(bytes32)` keep their canonical selector text. Calldata and return encoding use QRL's 64-byte ABI. Ethereum clients with a fixed 32-byte ABI codec cannot call QRL 2.0 contracts directly.
+Function signatures such as `addr(bytes32)` keep their canonical selector text. Since Hyperion 0.4.0 the selector is the first four bytes of the Keccak-512 hash of that text (`addr(bytes32)` is `0x7714d97b`), and an event's topic 0 is the whole 64-byte Keccak-512 hash of its signature. Calldata and return encoding use QRL's 64-byte ABI. Ethereum clients with a fixed 32-byte ABI codec cannot call QRL 2.0 contracts directly.

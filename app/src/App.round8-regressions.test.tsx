@@ -34,8 +34,8 @@ const replacementCases = [false, true].flatMap((hashKnown) =>
 it.each(replacementCases)(
   "requires original nonce settlement for $tracked (hash=$hashKnown, nonce=$nonceKnown)",
   async ({ hashKnown, nonceKnown, tracked }) => {
-    const hash = `0x${"d".repeat(64)}`;
-    const trackedHash = `0x${"e".repeat(64)}`;
+    const hash = `0x${"d".repeat(128)}`;
+    const trackedHash = `0x${"e".repeat(128)}`;
     const tx = registrationTransaction("alice", ACCOUNT, "primary", config);
     class ReplacementChain extends MockChain {
       override request(args: Parameters<MockChain["request"]>[0]): Promise<unknown> {
@@ -45,7 +45,7 @@ it.each(replacementCases)(
               ? null
               : {
                   transactionHash: trackedHash,
-                  blockHash: `0x${"c".repeat(64)}`,
+                  blockHash: `0x${"c".repeat(128)}`,
                   blockNumber: "0x20",
                   status: "0x1",
                 },
@@ -129,8 +129,8 @@ it("fills a delayed send hash once while preserving the independent tracked hash
   const chain = new TestWallet();
   chain.connected = true;
   chain.stored = true;
-  const hash = `0x${"d".repeat(64)}`;
-  const trackedHash = `0x${"e".repeat(64)}`;
+  const hash = `0x${"d".repeat(128)}`;
+  const trackedHash = `0x${"e".repeat(128)}`;
   const original = {
     name: "alice.qrl",
     account: ACCOUNT,
@@ -208,8 +208,8 @@ it("keeps the submitted identity usable when pending storage writes fail", async
     }),
   );
   await screen.findByText("Receipt RPC timed out", { selector: '[role="alert"]' });
-  const hash = `0x${"1".padStart(64, "0")}`;
-  const trackedHash = `0x${"e".repeat(64)}`;
+  const hash = `0x${"1".padStart(128, "0")}`;
+  const trackedHash = `0x${"e".repeat(128)}`;
   fireEvent.change(screen.getByLabelText("Transaction hash"), { target: { value: trackedHash } });
   fireEvent.click(screen.getByRole("button", { name: "Track transaction" }));
   chain.failReceipt = false;
@@ -236,8 +236,8 @@ it("keeps the submitted identity usable when pending storage writes fail", async
 it.each([false, true])(
   "keeps the original transaction pending when tracking an earlier identical operation (reload=%s)",
   async (reload) => {
-    const earlierHash = `0x${"1".padStart(64, "0")}`;
-    const pendingHash = `0x${"2".padStart(64, "0")}`;
+    const earlierHash = `0x${"1".padStart(128, "0")}`;
+    const pendingHash = `0x${"2".padStart(128, "0")}`;
     class Queue extends MockChain {
       firstLookup = true;
       confirmOriginal = false;
