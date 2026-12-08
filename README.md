@@ -246,7 +246,7 @@ QNS_BEHAVIOR=1 QNS_PUBLIC_DEV_ACCOUNT=0 npm run test:behavior
 
 The network record must declare `"qrl2PrecompileSet": "qrl2-pq-v1"`. Before its first transaction, the deploy script verifies the compiler, source, ABI and bytecode hashes and the chain ID, and probes the SHAKE256 and ML-DSA-87 precompiles on the live chain. It saves each contract address to the record as soon as that contract is deployed.
 
-`QNS_PUBLIC_DEV_ACCOUNT` selects one of the published development accounts of the Kurtosis package. It works only with a loopback RPC URL and chain ID `3151908` (set `QNS_PUBLIC_DEV_CHAIN_ID` in the same command for another local chain ID), and it takes precedence over `TESTNET_SEED`. Other networks need `TESTNET_SEED`: a 34-word ML-DSA-87 mnemonic or a 102-character extended-seed hex value. Keep seeds out of tracked files and shell history.
+`QNS_PUBLIC_DEV_ACCOUNT` selects one of the published development accounts of the Kurtosis package. It works only with a loopback RPC URL and chain ID `3151908` (set `QNS_PUBLIC_DEV_CHAIN_ID` in the same command for another local chain ID), and it takes precedence over `TESTNET_SEED`. Other networks need the deployer's own key: a 34-word ML-DSA-87 mnemonic or a 102-character extended-seed hex value, in a file that only its owner can read (`--seed-file <path>` or `QNS_DEPLOYER_SEED_FILE`) or in `TESTNET_SEED`. On the pinned test network the scripts refuse every published development account, whatever the source. Keep seeds out of tracked files and shell history.
 
 ### Administration and handoff
 
