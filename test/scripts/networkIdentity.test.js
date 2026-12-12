@@ -32,6 +32,27 @@ test("pins the 512-bit test network by chain and genesis", async () => {
     await assert.rejects(() => assertNetworkIdentity(node({ chainId: 3151909n }), config), /chainId mismatch/);
 });
 
+test("pins the RC1 Testnet by chain and genesis", async () => {
+    const config = require("../../config/rc1.example.json");
+    const pinned = PUBLIC_GENESIS[32382];
+    assert.equal(config.chainId, 32382);
+    assert.equal(config.genesisHash, pinned);
+    assert.match(pinned, /^0x[0-9a-f]{128}$/);
+    assert.notEqual(pinned, PINNED);
+    const rc1 = (overrides = {}) => node({ chainId: 32382n, genesis: pinned, ...overrides });
+    assert.equal(await assertNetworkIdentity(rc1(), config), 32382n);
+    // A remote node that claims chain 32382 must show RC1's own block 0, and the record must name it.
+    await assert.rejects(() => assertNetworkIdentity(rc1({ genesis: PINNED }), config), /genesis hash mismatch/);
+    await assert.rejects(() => assertNetworkIdentity(rc1(), { ...config, genesisHash: PINNED }), /pinned genesis hash/);
+    await assert.rejects(() => assertNetworkIdentity(rc1(), { ...config, genesisHash: undefined }), /explicit genesisHash/);
+    // The record of one network is refused by a node of the other.
+    await assert.rejects(() => assertNetworkIdentity(node(), config), /chainId mismatch/);
+    assert.equal(isPublicGenesis(pinned), true);
+    // The tracked record is a starting point: the public node address is set, the contracts are not.
+    assert.equal(config.rpcUrl, "https://qrlwallet.com/api/qrl-rpc/rc1");
+    assert.deepEqual(Object.values(config.contracts), new Array(Object.keys(config.contracts).length).fill(null));
+});
+
 test("a 32-byte genesis hash is refused", async () => {
     const config = { chainId: 3151910, rpcUrl: "https://rpc.example.test", genesisHash: `0x${"ab".repeat(32)}` };
     await assert.rejects(() => assertNetworkIdentity(node(), config), /explicit genesisHash/);

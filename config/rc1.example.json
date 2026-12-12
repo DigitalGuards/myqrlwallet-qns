@@ -1,0 +1,17 @@
+{
+  "network": "rc1",
+  "chainId": 32382,
+  "genesisHash": "0x880e3f8219e3973925460db9301c8a7c5a749ba112bf53d2cf147753d9a95aab5b9daea6da1e87e9d55ec622db2e98bf71b6728e1b8a65585d7a59b93785b1e7",
+  "rpcUrl": "https://qrlwallet.com/api/qrl-rpc/rc1",
+  "tld": "qrl",
+  "qrl2PrecompileSet": "qrl2-pq-v1",
+  "deploymentBlock": 1,
+  "contracts": {
+    "QNSRegistry": null,
+    "Root": null,
+    "FIFSQRLRegistrar": null,
+    "ReverseRegistrar": null,
+    "QRLPublicResolver": null,
+    "QRLSignatureVerifier": null
+  }
+}

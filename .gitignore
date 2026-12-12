@@ -12,6 +12,7 @@ build/evidence/
 !/config/hyperion-toolchain.json
 !/config/local-qip55.example.json
 !/config/testnet-512.example.json
+!/config/rc1.example.json
 
 # Legacy Foundry artifacts
 cache/

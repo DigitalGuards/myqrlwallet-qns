@@ -1,7 +1,9 @@
 // Block 0 of each public QRL 2.0 network these scripts deploy to or administer, by chain id.
-// Chain 3151910 is the test network with 64-byte block and transaction hashes and Keccak-512
-// selectors and event topics, started on 8 Dec 2026.
+// Chain 32382 is the QRL Foundation's QRL v2.0 RC1 Testnet, joined on 12 Dec 2026. Chain 3151910 is
+// the test network before it, started on 8 Dec 2026. Both have 64-byte block and transaction
+// hashes and Keccak-512 selectors and event topics.
 const PUBLIC_GENESIS = Object.freeze({
+    32382: "0x880e3f8219e3973925460db9301c8a7c5a749ba112bf53d2cf147753d9a95aab5b9daea6da1e87e9d55ec622db2e98bf71b6728e1b8a65585d7a59b93785b1e7",
     3151910: "0xf0866f8b77f56b0cc5e179300fd361a97e066df706f131a57dbb062f6f8a05ad3ccb7c4b3373565e75a8e5efff0d7d3fe06c6f3484058945d885e18b71089d10",
 });
 // The earlier test network: 32-byte hashes and Keccak-256 selectors. Contracts compiled by
@@ -32,7 +34,7 @@ async function assertNetworkIdentity(web3, config) {
     if (RETIRED_CHAIN_IDS.includes(config.chainId)) {
         throw new Error(
             `Chain ${config.chainId} is the earlier test network with 32-byte hashes; ` +
-                "these scripts and contracts target chain 3151910"
+                "these scripts and contracts target the networks with 64-byte hashes (chains 32382 and 3151910)"
         );
     }
     const pinned = PUBLIC_GENESIS[config.chainId];
