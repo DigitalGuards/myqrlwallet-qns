@@ -37,6 +37,7 @@ describe("site identity", () => {
     expect(site.title).toBe("QRL Name Service (QNS): claim your .qrl name | MyQRLWallet");
     expect(site.brand.name).toBe("MyQRLWallet");
     expect(site.networkLabels["testnet-512"]).toBe("MyQRLWallet Testnet v3");
+    expect(site.networkLabels.rc1).toBe("MyQRLWallet RC1 Testnet");
     expect(explorerTxUrl(site.explorerTxBase, "0xab")).toBe("https://shorscan.com/tx/0xab");
     expect(site.registrationRow).toEqual({ label: "Registration price", value: "Free" });
   });
@@ -45,6 +46,7 @@ describe("site identity", () => {
     const site = resolveSite("dotqrl");
     expect(site.canonicalUrl).toBe("https://dotqrl.com/");
     expect(site.networkLabels["testnet-512"]).toBe("Testnet v3");
+    expect(site.networkLabels.rc1).toBe("RC1 Testnet");
     expect(site.operator).toBe("Operated by DigitalGuards");
     expect(explorerTxUrl(site.explorerTxBase, "0xab")).toBe("https://shorscan.com/tx/0xab");
     for (const icon of site.icons) expect(icon.href.startsWith("/")).toBe(true);

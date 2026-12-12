@@ -14,8 +14,9 @@ QNS gives QRL 2.0 addresses readable `.qrl` names. It is a port of ENS v1, the E
 
 ### Running today
 
-- All six contracts are deployed on a QRL 2.0 test network with chain ID `3151909`. Public node access: `https://qrlwallet.com/api/qrl-rpc/testnet`. The contract addresses, genesis hash and deployment block are in the live site's runtime configuration, https://dotqrl.com/qns-config.json.
-- QNS moves to the QRL 2.0 test network with 512-bit block and transaction hashes, chain ID `3151910`. Its record starts from [`config/testnet-512.example.json`](config/testnet-512.example.json), which pins that network's block 0. Public node access: `https://qrlwallet.com/api/qrl-rpc/testnet512`. The scripts refuse chain `3151909` from this version on.
+- The contracts are deployed on the QRL v2.0 RC1 Testnet, chain ID `32382`: the registry, the root, the registrar, the reverse registrar, the public resolver, the signature verifier and the controller of the one-approval claim. Their addresses, the genesis hash and the deployment block are in the live site's runtime configuration, https://dotqrl.com/qns-config.json.
+- Since 12 Dec 2026 QNS runs on the QRL Foundation's QRL v2.0 RC1 Testnet, chain ID `32382`. Its record starts from [`config/rc1.example.json`](config/rc1.example.json), which pins that network's block 0. Public node access: `https://qrlwallet.com/api/qrl-rpc/rc1`. The registry on RC1 starts empty: a name claimed on an earlier test network has to be claimed again.
+- Before that (8 to 12 Dec 2026) QNS ran on the test network with 512-bit block and transaction hashes, chain ID `3151910` ([`config/testnet-512.example.json`](config/testnet-512.example.json), `https://qrlwallet.com/api/qrl-rpc/testnet512`). The scripts refuse chain `3151909` from that version on.
 - The registration app runs at https://dotqrl.com. A visitor can search for a name, claim it, set its records and a primary name, list the names an address owns, and look up names and addresses.
 - The app sends claims through a browser extension wallet (MyQRLWallet Extension or the QRL Web3 Wallet) or through a web or phone wallet paired with `@qrlwallet/connect`.
 - Registration is free on the test network. Each transaction costs a network fee in Quanta.
@@ -204,7 +205,7 @@ One code base builds two sites, selected with `VITE_SITE`:
 - `VITE_SITE=dotqrl`: the dedicated site at https://dotqrl.com. Its transaction links open ShorScan.
 - `VITE_SITE=names` (the default): the MyQRLWallet Names page.
 
-`QNS_CONFIG` selects the network record at build time, relative to the repository root. The default, `config/testnet-512.example.json`, shows the deployment as pending. The build writes only browser-safe fields into `app/dist/qns-config.json`.
+`QNS_CONFIG` selects the network record at build time, relative to the repository root. The default, `config/rc1.example.json`, shows the deployment as pending. The build writes only browser-safe fields into `app/dist/qns-config.json`.
 
 ```bash
 npm --prefix sdk ci
