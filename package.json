@@ -43,15 +43,16 @@
     "node": ">=20.19.0"
   },
   "dependencies": {
-    "@theqrl/wallet.js": "^6.3.0",
-    "@theqrl/web3": "6.0.0",
+    "@theqrl/wallet.js": "^6.4.0",
+    "@theqrl/web3": "6.1.0",
     "dotenv": "^17.4.2"
   },
   "devDependencies": {
     "@noble/hashes": "^2.4.0",
-    "@theqrl/mldsa87": "^2.2.0"
+    "@theqrl/mldsa87": "^2.2.1"
   },
   "overrides": {
-    "ws": "8.23.1"
+    "ws": "8.23.1",
+    "@theqrl/mldsa87": "$@theqrl/mldsa87"
   }
 }
