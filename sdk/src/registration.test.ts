@@ -192,7 +192,7 @@ describe("claim flow", () => {
     expect(
       provider.sent.every(
         (tx) =>
-          tx.value === "0" &&
+          tx.value === "0x0" &&
           tx.type === "0x2" &&
           tx.gas === 120000 &&
           tx.gasLimit === undefined &&
