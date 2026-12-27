@@ -778,7 +778,7 @@ async function send(
       method: "qrl_sendTransaction",
       params: [
         options.transport === "extension"
-          ? { ...wire, value: "0", gas: Number(gas), type: "0x2" }
+          ? { ...wire, value: "0x0", gas: Number(gas), type: "0x2" }
           : { ...wire, gas: toQuantity(gas) },
       ],
     });
